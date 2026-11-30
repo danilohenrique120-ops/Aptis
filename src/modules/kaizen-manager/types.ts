@@ -1,10 +1,40 @@
 export type KaizenLevel = 'quick' | 'standard' | 'major' | 'advanced';
 
-export type KaizenCategory = 'segurança' | 'qualidade' | 'custo' | 'produtividade' | 'ergonomia';
+export type KaizenCategory =
+  | 'segurança'
+  | 'qualidade'
+  | 'custo'
+  | 'produtividade'
+  | 'ergonomia'
+  | 'automação';
 
 export type KaizenStage = 'ideation' | 'analysis' | 'implementation' | 'standardized';
 
-export type KaizenViewTab = 'kanban' | 'feed' | 'ranking' | 'sectors' | 'a3_central';
+export type KaizenWorkflowStatus =
+  | 'nova'
+  | 'em_triagem'
+  | 'revisao_solicitada'
+  | 'aguardando_aprovacao'
+  | 'aprovada_execucao'
+  | 'em_execucao'
+  | 'concluida'
+  | 'arquivada';
+
+export type KaizenPriority = 'baixa' | 'media' | 'alta' | 'critica';
+
+export type KaizenUpdateType = 'submissao' | 'triagem' | 'feedback' | 'aprovacao' | 'marco' | 'execucao';
+
+export type KaizenAreaWorkspaceTab = 'submeter' | 'triagem' | 'aprovacao' | 'execucao';
+
+export type KaizenViewTab =
+  | 'dashboard'
+  | 'workspace'
+  | 'challenges'
+  | 'portfolio'
+  | 'feed'
+  | 'ranking';
+
+export type ChallengeStatus = 'aberto' | 'em_avaliacao' | 'encerrado';
 
 export interface FiveWhys {
   why1: string;
@@ -56,6 +86,32 @@ export interface KaizenFeedComment {
   createdAt: string; // ISO string ou YYYY-MM-DD
 }
 
+export interface KaizenTimelineUpdate {
+  id: string;
+  actorId: string;
+  actorName: string;
+  type: KaizenUpdateType;
+  title: string;
+  message: string;
+  milestoneDone?: boolean;
+  progressAfter?: number;
+  createdAt: string; // DD/MM/YYYY HH:mm ou YYYY-MM-DD
+}
+
+export interface KaizenChallenge {
+  id: string;
+  tenantId: string;
+  title: string;
+  description: string;
+  sectorId: string;
+  sectorName: string;
+  managerName: string;
+  targetSavingAnnual: number;
+  deadline: string; // YYYY-MM-DD
+  status: ChallengeStatus;
+  createdAt: string; // YYYY-MM-DD
+}
+
 export interface KaizenProject {
   id: string;
   tenantId: string;
@@ -63,16 +119,47 @@ export interface KaizenProject {
   level: KaizenLevel; // Quick, Standard, Major, Advanced
   category: KaizenCategory;
   stage: KaizenStage;
-  sectorId?: string; // Vinculo estrutural ao PlantSector.id para isolamento estrito
+  workflowStatus?: KaizenWorkflowStatus; // Fluxo completo BMS (Triagem -> Aprovação -> Execução -> Concluída/Arquivada)
+  priority?: KaizenPriority;
+  sectorId?: string; // Vínculo estrutural ao PlantSector.id para isolamento estrito
   sector: string; // Nome exibido do setor
   area: string; // Ex: 'Célula 01', 'Linha de Prensas', 'Almoxarifado'
-  leaderName: string; // Líder do Kaizen
+
+  // Autoria & Liderança
+  authorId?: string;
+  authorName?: string;
+  leaderName: string; // Líder / Responsável da execução do Kaizen
   leaderRole: string;
   teamMembers: string[]; // Participantes ativos
-  estimatedSavingsAnnual: number;
+
+  // Escopo estruturado de Ideia & Priorização (BMS Melhoria Focada)
+  problem?: string;
+  solution?: string;
+  expectedBenefit?: string;
+  impactScore?: number; // 1 a 5
+  effortScore?: number; // 1 a 5
+  estimatedCost?: number; // Orçamento / Custo estimado de implantação (R$)
+  budgetSpent?: number; // Custo efetivamente executado (R$)
+  estimatedSavingsAnnual: number; // Economia projetada anual (R$)
+  realizedSavingsAnnual?: number; // Economia validada / realizada anual (R$)
   hoursSavedMonthly: number;
+  progressPercent?: number; // 0 a 100
+  targetDate?: string; // Prazo alvo YYYY-MM-DD
+
+  // Vínculo com Desafio de Melhoria Focada
+  challengeId?: string;
+  challengeTitle?: string;
+
+  // Triagem, Feedback Personalizado ao Colaborador & Marcos
+  triageNotes?: string;
+  customFeedback?: string;
+  feedbackAuthorName?: string;
+  feedbackUpdatedAt?: string;
+  updates?: KaizenTimelineUpdate[];
+
   a3: KaizenA3Data;
   createdAt: string; // YYYY-MM-DD
+  updatedAt?: string; // YYYY-MM-DD
   completedAt?: string;
 
   // Camada Social & Plataforma Inova (exclusivo para projetos concluídos/padronizados)
@@ -80,6 +167,7 @@ export interface KaizenProject {
   publishedAt?: string;
   publishedBy?: string;
   feedSummary?: string;
+  impactHighlight?: string;
   likes?: string[]; // IDs dos usuários que curtiram no Feed
   comments?: KaizenFeedComment[];
   replicationCount?: number; // Quantidade de replicações Yokoten em outras áreas
@@ -108,9 +196,10 @@ export interface ContributorRanking {
   name: string;
   role: string;
   department: string;
+  submittedCount: number; // Total de ideias/kaizens submetidos
   ledCount: number; // Quantos projetos concluídos liderou
   participatedCount: number; // Quantos projetos concluídos participou como membro
-  totalKaizens: number;
+  totalKaizens: number; // Total de projetos concluídos (liderados + participados)
   publishedCount: number;
   likesReceived: number;
   replicationsReceived: number;

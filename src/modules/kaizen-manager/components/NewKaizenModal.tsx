@@ -71,15 +71,22 @@ export function NewKaizenModal({
       level,
       category,
       stage: 'ideation',
+      workflowStatus: 'em_triagem',
+      priority: 'media',
       sectorId: effectiveSectorId,
       sector: effectiveSectorName,
       area: area.trim() || 'Posto de Trabalho',
+      authorName: leaderName.trim() || 'Operador Líder',
       leaderName: leaderName.trim() || 'Operador Líder',
       leaderRole: leaderRole.trim(),
       teamMembers: team.length > 0 ? team : [leaderName.trim() || 'Operador'],
+      problem: problemDescription.trim(),
+      solution: proposedSolution.trim(),
       estimatedSavingsAnnual: Number(estimatedSavings) || 0,
       hoursSavedMonthly: Number(hoursSaved) || 0,
+      progressPercent: 10,
       createdAt: getTodayIso(),
+      updatedAt: getTodayIso(),
       isPublishedToFeed: false,
       likes: [],
       comments: [],
@@ -206,6 +213,7 @@ export function NewKaizenModal({
                 <option value="segurança" className="bg-slate-900 text-white">Segurança & NR</option>
                 <option value="ergonomia" className="bg-slate-900 text-white">Ergonomia</option>
                 <option value="custo" className="bg-slate-900 text-white">Custo & Consumo</option>
+                <option value="automação" className="bg-slate-900 text-white">Automação & Digitalização</option>
               </select>
             </div>
           </div>

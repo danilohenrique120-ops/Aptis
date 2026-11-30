@@ -7,23 +7,32 @@ import { usePlantSectors } from '@/hooks/use-plant-sectors';
 import { DEFAULT_PLANT_SECTORS, PlantSector } from '@/types/sectors';
 import { getAccessibleSectors, isPlantAdminUser } from '@/lib/sector-access';
 import {
+  ChallengeStatus,
+  KaizenAreaWorkspaceTab,
   KaizenCategory,
+  KaizenChallenge,
   KaizenFeedComment,
   KaizenProject,
   KaizenStage,
-  KaizenViewTab
+  KaizenViewTab,
+  KaizenWorkflowStatus
 } from './types';
 import {
   canEditKaizen,
   canPublishToFeed,
   filterKaizensForUser,
-  getKaizenLikesCount,
+  formatCurrencyBRL,
+  getEffectiveRealizedSavings,
   getPublishedFeedProjects,
-  kaizenBelongsToSector
+  isKaizenCompleted,
+  kaizenBelongsToSector,
+  resolveWorkflowStatus
 } from './kaizen-helpers';
-import { INITIAL_KAIZEN_PROJECTS } from './mock-data';
-import { KaizenLevelBadge } from './components/KaizenLevelBadge';
-import { KaizenSectorMatrix } from './components/KaizenSectorMatrix';
+import { INITIAL_KAIZEN_CHALLENGES, INITIAL_KAIZEN_PROJECTS } from './mock-data';
+import { KaizenRealtimeDashboard } from './components/KaizenRealtimeDashboard';
+import { KaizenAreaWorkspace } from './components/KaizenAreaWorkspace';
+import { KaizenChallengesPanel } from './components/KaizenChallengesPanel';
+import { KaizenPortfolioPanel } from './components/KaizenPortfolioPanel';
 import { KaizenA3Modal } from './components/KaizenA3Modal';
 import { NewKaizenModal } from './components/NewKaizenModal';
 import { KaizenInovaFeedPanel } from './components/KaizenInovaFeedPanel';
@@ -32,33 +41,23 @@ import { PlantSectorsManagerModal } from '@/components/modals/PlantSectorsManage
 import { SmartExcelImporterModal } from '@/components/common/SmartExcelImporterModal';
 import { EXCEL_IMPORT_CONFIGS } from '@/config/excel-templates-config';
 import {
-  ArrowRight,
+  Activity,
   Building2,
   CheckCircle2,
   Clock,
   DollarSign,
   FileSpreadsheet,
-  FileText,
-  Filter,
+  Flame,
   Globe,
-  Heart,
   Kanban,
+  Lightbulb,
   Lock,
   Plus,
   PlusCircle,
-  Repeat2,
-  Search,
   Sparkles,
   Trash2,
   Trophy
 } from 'lucide-react';
-
-const STAGES: { id: KaizenStage; label: string; dot: string }[] = [
-  { id: 'ideation', label: '1. Ideação & Submissão', dot: 'bg-purple-500' },
-  { id: 'analysis', label: '2. Análise de Viabilidade', dot: 'bg-blue-500' },
-  { id: 'implementation', label: '3. Em Implementação', dot: 'bg-amber-500' },
-  { id: 'standardized', label: '4. Concluído & Padronizado', dot: 'bg-emerald-500' }
-];
 
 const getTodayIso = () => new Date().toISOString().split('T')[0];
 const createKaizenId = (prefix = 'kz') =>
@@ -88,25 +87,38 @@ export default function KaizenManagerModule() {
 
   const { sectors: plantSectors } = usePlantSectors();
   const safePlantSectors: PlantSector[] = useMemo(
-    () => (Array.isArray(plantSectors) && plantSectors.length > 0 ? plantSectors : DEFAULT_PLANT_SECTORS),
+    () =>
+      Array.isArray(plantSectors) && plantSectors.length > 0
+        ? plantSectors
+        : DEFAULT_PLANT_SECTORS,
     [plantSectors]
   );
 
-  // Isolamento Estrito por Área (mesma diretriz do Aptis Skills)
+  // Setores sob responsabilidade gerencial do usuário logado
   const accessibleSectors = useMemo(
     () => getAccessibleSectors(safePlantSectors, effectiveUser),
     [safePlantSectors, effectiveUser]
   );
+  const canManageAnySector = isPlantAdmin || accessibleSectors.length > 0;
 
   const [projects, setProjects] = useTenantStorage<KaizenProject[]>(
     'kaizen-manager',
     'projects',
     INITIAL_KAIZEN_PROJECTS
   );
+  const [challenges, setChallenges] = useTenantStorage<KaizenChallenge[]>(
+    'kaizen-manager',
+    'challenges',
+    INITIAL_KAIZEN_CHALLENGES
+  );
 
   const safeProjects = useMemo(() => (Array.isArray(projects) ? projects : []), [projects]);
+  const safeChallenges = useMemo(
+    () => (Array.isArray(challenges) ? challenges : []),
+    [challenges]
+  );
 
-  // Projetos privados de gestão visíveis somente para as áreas autorizadas do gestor
+  // Projetos privados de gestão visíveis somente para as áreas autorizadas do gestor/admin
   const accessibleProjects = useMemo(
     () => filterKaizensForUser(safeProjects, safePlantSectors, effectiveUser),
     [safeProjects, safePlantSectors, effectiveUser]
@@ -118,7 +130,12 @@ export default function KaizenManagerModule() {
     [safeProjects]
   );
 
-  const [activeTab, setActiveTab] = useState<KaizenViewTab>('kanban');
+  // Navegação principal e contexto da Gestão de Ideias por Área
+  const [rawActiveTab, setActiveTab] = useState<KaizenViewTab>('dashboard');
+  const [workspaceSubTab, setWorkspaceSubTab] = useState<KaizenAreaWorkspaceTab>('submeter');
+  const [workspaceSelectedId, setWorkspaceSelectedId] = useState<string | null>(null);
+  const [preselectedChallenge, setPreselectedChallenge] = useState<KaizenChallenge | null>(null);
+
   const [search, setSearch] = useState('');
   const [levelFilter, setLevelFilter] = useState<string>('all');
   const [sectorFilter, setSectorFilter] = useState<string>('all');
@@ -139,6 +156,14 @@ export default function KaizenManagerModule() {
     getTintedGlassServerSnapshot
   );
 
+  // Se for colaborador puro (sem setor gerenciado), mantém nas abas colaborativas/públicas
+  const activeTab: KaizenViewTab = useMemo(() => {
+    if (!canManageAnySector && (rawActiveTab === 'dashboard' || rawActiveTab === 'portfolio')) {
+      return 'workspace';
+    }
+    return rawActiveTab;
+  }, [canManageAnySector, rawActiveTab]);
+
   // Filtro de setor derivado de forma segura (sem setState em effect)
   const effectiveSectorFilter = useMemo(() => {
     if (isPlantAdmin) {
@@ -152,17 +177,37 @@ export default function KaizenManagerModule() {
     return accessibleSectors.some(s => s.id === sectorFilter) ? sectorFilter : 'all';
   }, [isPlantAdmin, sectorFilter, safePlantSectors, accessibleSectors]);
 
+  const activeSectorObj = useMemo(
+    () =>
+      effectiveSectorFilter !== 'all'
+        ? safePlantSectors.find(s => s.id === effectiveSectorFilter) || null
+        : null,
+    [effectiveSectorFilter, safePlantSectors]
+  );
+
   const activeSectorLabel = useMemo(() => {
+    if (!canManageAnySector) return 'Portal do Colaborador';
     if (effectiveSectorFilter === 'all') {
       return isPlantAdmin ? 'Fábrica Inteira' : 'Minhas Áreas';
     }
-    const found = safePlantSectors.find(s => s.id === effectiveSectorFilter);
-    return found ? `${found.name} (${found.code})` : 'Área Ativa';
-  }, [effectiveSectorFilter, isPlantAdmin, safePlantSectors]);
+    return activeSectorObj ? `${activeSectorObj.name} (${activeSectorObj.code})` : 'Área Ativa';
+  }, [canManageAnySector, effectiveSectorFilter, isPlantAdmin, activeSectorObj]);
+
+  // Projetos dentro do recorte ativo de setor
+  const scopedProjects = useMemo(() => {
+    if (!activeSectorObj) return accessibleProjects;
+    return accessibleProjects.filter(p => kaizenBelongsToSector(p, activeSectorObj));
+  }, [accessibleProjects, activeSectorObj]);
+
+  // Desafios visíveis no Painel Tempo Real conforme setor selecionado
+  const scopedChallenges = useMemo(() => {
+    if (!activeSectorObj) return safeChallenges;
+    return safeChallenges.filter(c => c.sectorId === activeSectorObj.id);
+  }, [safeChallenges, activeSectorObj]);
 
   const showToast = (message: string) => {
     setFeedbackBanner(message);
-    setTimeout(() => setFeedbackBanner(null), 4000);
+    setTimeout(() => setFeedbackBanner(null), 4500);
   };
 
   // Importação de Excel protegida pelo escopo de setores do usuário
@@ -177,12 +222,21 @@ export default function KaizenManagerModule() {
       else if (rawCat.includes('qual')) category = 'qualidade';
       else if (rawCat.includes('cust')) category = 'custo';
       else if (rawCat.includes('ergo')) category = 'ergonomia';
+      else if (rawCat.includes('auto')) category = 'automação';
 
       const rawStage = String(row.stage || '').trim().toLowerCase();
       let stage: KaizenStage = 'ideation';
-      if (rawStage.includes('anal')) stage = 'analysis';
-      else if (rawStage.includes('impl')) stage = 'implementation';
-      else if (rawStage.includes('conc') || rawStage.includes('padr')) stage = 'standardized';
+      let workflowStatus: KaizenWorkflowStatus = 'em_triagem';
+      if (rawStage.includes('anal') || rawStage.includes('aprov')) {
+        stage = 'analysis';
+        workflowStatus = 'aguardando_aprovacao';
+      } else if (rawStage.includes('impl') || rawStage.includes('exec')) {
+        stage = 'implementation';
+        workflowStatus = 'em_execucao';
+      } else if (rawStage.includes('conc') || rawStage.includes('padr')) {
+        stage = 'standardized';
+        workflowStatus = 'concluida';
+      }
 
       const savings = Number(row.impactValue) || 5000;
       const rawSectorText = String(row.sector || '').trim();
@@ -192,6 +246,7 @@ export default function KaizenManagerModule() {
             s.name.toLowerCase() === rawSectorText.toLowerCase() ||
             s.code.toLowerCase() === rawSectorText.toLowerCase()
         ) || fallbackSector;
+      const authorStr = String(row.author || effectiveUser.name || 'Líder Kaizen').trim();
 
       return {
         id: `kz-imp-${Date.now()}-${idx}`,
@@ -200,15 +255,22 @@ export default function KaizenManagerModule() {
         level: savings > 50000 ? 'major' : savings > 15000 ? 'standard' : 'quick',
         category,
         stage,
+        workflowStatus,
+        priority: 'media',
         sectorId: matchedSector?.id,
         sector: matchedSector?.name || rawSectorText || 'Operações Fabris',
         area: 'Chão de Fábrica',
-        leaderName: String(row.author || effectiveUser.name || 'Líder Kaizen').trim(),
+        authorName: authorStr,
+        leaderName: authorStr,
         leaderRole: 'Operador / Melhoria Contínua',
-        teamMembers: [],
+        teamMembers: [authorStr],
+        problem: String(row.description || 'Desvio identificado na rotina de chão de fábrica.').trim(),
         estimatedSavingsAnnual: savings,
+        realizedSavingsAnnual: stage === 'standardized' ? savings : 0,
         hoursSavedMonthly: Math.round(savings / 500),
+        progressPercent: stage === 'standardized' ? 100 : stage === 'implementation' ? 50 : 10,
         createdAt: today,
+        updatedAt: today,
         completedAt: stage === 'standardized' ? today : undefined,
         isPublishedToFeed: false,
         likes: [],
@@ -241,15 +303,31 @@ export default function KaizenManagerModule() {
     };
   };
 
-  // CRUD & Fluxo do Funil
+  // CRUD de Projetos & Desafios
   const handleAddProject = (newProject: KaizenProject) => {
     setProjects(prev => [newProject, ...(Array.isArray(prev) ? prev : [])]);
   };
 
   const handleUpdateProject = (updatedProject: KaizenProject) => {
     setProjects(prev =>
-      (Array.isArray(prev) ? prev : []).map(p => (p.id === updatedProject.id ? updatedProject : p))
+      (Array.isArray(prev) ? prev : []).map(p =>
+        p.id === updatedProject.id ? updatedProject : p
+      )
     );
+  };
+
+  const handleAddChallenge = (newChallenge: KaizenChallenge) => {
+    setChallenges(prev => [newChallenge, ...(Array.isArray(prev) ? prev : [])]);
+    showToast(`Desafio "${newChallenge.title}" lançado para ${newChallenge.sectorName}!`);
+  };
+
+  const handleUpdateChallengeStatus = (challengeId: string, status: ChallengeStatus) => {
+    setChallenges(prev =>
+      (Array.isArray(prev) ? prev : []).map(c =>
+        c.id === challengeId ? { ...c, status } : c
+      )
+    );
+    showToast('Status da campanha atualizado!');
   };
 
   const handleAdvanceStage = (id: string, currentStage: KaizenStage) => {
@@ -257,26 +335,46 @@ export default function KaizenManagerModule() {
     const currentIndex = order.indexOf(currentStage);
     if (currentIndex < order.length - 1) {
       const nextStage = order[currentIndex + 1];
+      const nextWf: KaizenWorkflowStatus =
+        nextStage === 'analysis'
+          ? 'aguardando_aprovacao'
+          : nextStage === 'implementation'
+            ? 'em_execucao'
+            : 'concluida';
       const today = getTodayIso();
+
       setProjects(prev =>
         (Array.isArray(prev) ? prev : []).map(p => {
           if (p.id === id) {
             return {
               ...p,
               stage: nextStage,
-              completedAt: nextStage === 'standardized' ? today : p.completedAt
+              workflowStatus: nextWf,
+              progressPercent:
+                nextStage === 'standardized'
+                  ? 100
+                  : nextStage === 'implementation'
+                    ? Math.max(p.progressPercent || 0, 50)
+                    : Math.max(p.progressPercent || 0, 20),
+              realizedSavingsAnnual:
+                nextStage === 'standardized'
+                  ? p.realizedSavingsAnnual || p.estimatedSavingsAnnual
+                  : p.realizedSavingsAnnual,
+              updatedAt: today,
+              completedAt: nextStage === 'standardized' ? p.completedAt || today : p.completedAt
             };
           }
           return p;
         })
       );
+
       if (nextStage === 'standardized') {
-        showToast('Kaizen concluído e padronizado! Agora ele já pode ser publicado no Feed Inova.');
+        showToast('Kaizen concluído e padronizado (100%)! Agora ele já pode subir para o Feed Inova.');
       }
     }
   };
 
-  // Ações da Camada Social & Feed Inova
+  // Camada Social & Feed Inova
   const handlePublishToFeed = (projectId: string, feedSummary?: string) => {
     const today = getTodayIso();
     setProjects(prev =>
@@ -287,10 +385,17 @@ export default function KaizenManagerModule() {
         }
         return {
           ...p,
+          stage: 'standardized',
+          workflowStatus: 'concluida',
+          progressPercent: 100,
           isPublishedToFeed: true,
           publishedAt: p.publishedAt || today,
           publishedBy: effectiveUser.name,
-          feedSummary: feedSummary || p.feedSummary || p.a3?.verificationResults || p.a3?.lessonsLearned,
+          feedSummary:
+            feedSummary ||
+            p.feedSummary ||
+            p.a3?.verificationResults ||
+            p.a3?.lessonsLearned,
           likes: Array.isArray(p.likes) ? p.likes : [],
           comments: Array.isArray(p.comments) ? p.comments : [],
           replicationCount: p.replicationCount || 0
@@ -317,7 +422,7 @@ export default function KaizenManagerModule() {
     const userId = effectiveUser.id;
     setProjects(prev =>
       (Array.isArray(prev) ? prev : []).map(p => {
-        if (p.id !== projectId || !p.isPublishedToFeed || p.stage !== 'standardized') return p;
+        if (p.id !== projectId || !p.isPublishedToFeed || !isKaizenCompleted(p)) return p;
         const currentLikes = Array.isArray(p.likes) ? p.likes : [];
         const hasLiked = currentLikes.includes(userId);
         return {
@@ -331,7 +436,7 @@ export default function KaizenManagerModule() {
   const handleAddComment = (projectId: string, comment: KaizenFeedComment) => {
     setProjects(prev =>
       (Array.isArray(prev) ? prev : []).map(p => {
-        if (p.id !== projectId || !p.isPublishedToFeed || p.stage !== 'standardized') return p;
+        if (p.id !== projectId || !p.isPublishedToFeed || !isKaizenCompleted(p)) return p;
         const existing = Array.isArray(p.comments) ? p.comments : [];
         return {
           ...p,
@@ -350,15 +455,26 @@ export default function KaizenManagerModule() {
       level: sourceProject.level,
       category: sourceProject.category,
       stage: 'ideation',
+      workflowStatus: 'em_triagem',
+      priority: 'alta',
       sectorId: targetSector.id,
       sector: targetSector.name,
       area: `Replicação em ${targetSector.code}`,
+      authorId: effectiveUser.id,
+      authorName: effectiveUser.name,
       leaderName: effectiveUser.name,
       leaderRole: effectiveUser.department || 'Gestor de Área',
       teamMembers: [effectiveUser.name],
+      problem: sourceProject.problem || sourceProject.a3?.problemStatement,
+      solution: sourceProject.solution || sourceProject.a3?.targetCondition,
+      impactScore: sourceProject.impactScore || 4,
+      effortScore: sourceProject.effortScore || 2,
+      estimatedCost: sourceProject.estimatedCost || 0,
       estimatedSavingsAnnual: sourceProject.estimatedSavingsAnnual || 0,
       hoursSavedMonthly: sourceProject.hoursSavedMonthly || 0,
+      progressPercent: 10,
       createdAt: today,
+      updatedAt: today,
       isPublishedToFeed: false,
       likes: [],
       comments: [],
@@ -391,132 +507,174 @@ export default function KaizenManagerModule() {
     });
   };
 
-  // Filtragem de projetos privados no Kanban & Central A3 (estritamente dentro de accessibleProjects)
-  const filteredProjects = useMemo(() => {
-    const selectedSectorObj =
-      effectiveSectorFilter !== 'all'
-        ? safePlantSectors.find(s => s.id === effectiveSectorFilter)
-        : null;
+  // Navegação contextual entre Painel, Desafios e Gestão da Área
+  const handleOpenWorkspaceItem = (project: KaizenProject, subTab: KaizenAreaWorkspaceTab) => {
+    setWorkspaceSelectedId(project.id);
+    setWorkspaceSubTab(subTab);
+    setActiveTab('workspace');
+  };
 
-    return accessibleProjects.filter(p => {
+  const handleSubmitIdeaForChallenge = (challenge: KaizenChallenge) => {
+    setPreselectedChallenge(challenge);
+    setWorkspaceSubTab('submeter');
+    setActiveTab('workspace');
+  };
+
+  // Filtragem de projetos privados no Portfólio & Kanban
+  const filteredPortfolioProjects = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return scopedProjects.filter(p => {
       if (!p) return false;
-      const title = p.title || '';
-      const leader = p.leaderName || '';
-      const sector = p.sector || '';
-      const team = Array.isArray(p.teamMembers) ? p.teamMembers : [];
-
       const matchesSearch =
-        title.toLowerCase().includes(search.toLowerCase()) ||
-        leader.toLowerCase().includes(search.toLowerCase()) ||
-        sector.toLowerCase().includes(search.toLowerCase()) ||
-        team.some(m => (m || '').toLowerCase().includes(search.toLowerCase()));
-
+        !q ||
+        (p.title || '').toLowerCase().includes(q) ||
+        (p.leaderName || '').toLowerCase().includes(q) ||
+        (p.sector || '').toLowerCase().includes(q) ||
+        (Array.isArray(p.teamMembers) &&
+          p.teamMembers.some(m => (m || '').toLowerCase().includes(q)));
       const matchesLevel = levelFilter === 'all' || p.level === levelFilter;
-      const matchesSector = !selectedSectorObj || kaizenBelongsToSector(p, selectedSectorObj);
-
-      return matchesSearch && matchesLevel && matchesSector;
+      return matchesSearch && matchesLevel;
     });
-  }, [accessibleProjects, effectiveSectorFilter, safePlantSectors, search, levelFilter]);
+  }, [scopedProjects, search, levelFilter]);
 
-  // Métricas do Cabeçalho (refletem estritamente o escopo autorizado do usuário!)
-  const totalScopedProjects = accessibleProjects.length;
-  const standardizedScopedCount = accessibleProjects.filter(p => p.stage === 'standardized').length;
-  const totalScopedSavings = accessibleProjects.reduce(
-    (acc, p) => acc + (p?.estimatedSavingsAnnual || 0),
-    0
-  );
-  const totalScopedHours = accessibleProjects.reduce(
-    (acc, p) => acc + (p?.hoursSavedMonthly || 0),
-    0
+  // Métricas do Cabeçalho Executivo (restritas ao recorte atual!)
+  const headerStats = useMemo(() => {
+    const baseList = canManageAnySector ? scopedProjects : publishedFeedProjects;
+    const activeItems = baseList.filter(p => resolveWorkflowStatus(p) !== 'arquivada');
+    const completedCount = activeItems.filter(p => isKaizenCompleted(p)).length;
+    const pendingActionCount = scopedProjects.filter(p => {
+      const wf = resolveWorkflowStatus(p);
+      return wf === 'nova' || wf === 'em_triagem' || wf === 'aguardando_aprovacao';
+    }).length;
+    const projectedSavings = activeItems.reduce(
+      (acc, p) => acc + (p.estimatedSavingsAnnual || 0),
+      0
+    );
+    const realizedSavings = activeItems.reduce(
+      (acc, p) => acc + getEffectiveRealizedSavings(p),
+      0
+    );
+    const monthlyHours = activeItems.reduce((acc, p) => acc + (p.hoursSavedMonthly || 0), 0);
+
+    return {
+      total: activeItems.length,
+      completedCount,
+      pendingActionCount,
+      projectedSavings,
+      realizedSavings,
+      monthlyHours
+    };
+  }, [canManageAnySector, scopedProjects, publishedFeedProjects]);
+
+  const openChallengesCount = useMemo(
+    () => safeChallenges.filter(c => c.status === 'aberto').length,
+    [safeChallenges]
   );
 
-  // Abas no padrão Meniscus Liquid Bead
-  const kaizenTabs: Array<{
-    id: KaizenViewTab;
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-    glowColor: string;
-    beadGradient: string;
-    badgeCount?: number;
-  }> = [
-    {
-      id: 'kanban',
-      label: isPlantAdmin ? 'Funil & Kanban' : 'Minha Área (Kanban)',
-      icon: Kanban,
-      glowColor: 'rgba(59, 130, 246, 0.58)',
-      beadGradient: 'linear-gradient(135deg, #38bdf8 0%, #2563eb 100%)'
-    },
-    {
-      id: 'feed',
-      label: 'Feed Inova (Planta)',
-      icon: Globe,
-      glowColor: 'rgba(16, 185, 129, 0.58)',
-      beadGradient: 'linear-gradient(135deg, #34d399 0%, #059669 100%)',
-      badgeCount: publishedFeedProjects.length
-    },
-    {
-      id: 'ranking',
-      label: 'Ranking & Hall da Fama',
-      icon: Trophy,
-      glowColor: 'rgba(245, 158, 11, 0.58)',
-      beadGradient: 'linear-gradient(135deg, #fbbf24 0%, #ea580c 100%)'
-    },
-    {
-      id: 'sectors',
-      label: isPlantAdmin ? 'Setores & Níveis' : 'Minha Matriz Setorial',
-      icon: Building2,
-      glowColor: 'rgba(139, 92, 246, 0.58)',
-      beadGradient: 'linear-gradient(135deg, #a78bfa 0%, #6d28d9 100%)'
-    },
-    {
-      id: 'a3_central',
-      label: 'Central A3 (PDCA)',
-      icon: FileText,
-      glowColor: 'rgba(6, 182, 212, 0.58)',
-      beadGradient: 'linear-gradient(135deg, #22d3ee 0%, #0891b2 100%)'
+  // Abas no padrão Meniscus Liquid Bead (arquitetura completa BMS + Aptis Kaizen)
+  const kaizenTabs = useMemo(() => {
+    const tabs: Array<{
+      id: KaizenViewTab;
+      label: string;
+      icon: React.ComponentType<{ className?: string }>;
+      glowColor: string;
+      beadGradient: string;
+      badgeCount?: number;
+    }> = [];
+
+    if (canManageAnySector) {
+      tabs.push({
+        id: 'dashboard',
+        label: 'Painel Tempo Real',
+        icon: Activity,
+        glowColor: 'rgba(6, 182, 212, 0.58)',
+        beadGradient: 'linear-gradient(135deg, #22d3ee 0%, #2563eb 100%)'
+      });
     }
-  ];
+
+    tabs.push(
+      {
+        id: 'workspace',
+        label: canManageAnySector ? 'Gestão da Área' : 'Submeter Ideia',
+        icon: Lightbulb,
+        glowColor: 'rgba(99, 102, 241, 0.58)',
+        beadGradient: 'linear-gradient(135deg, #818cf8 0%, #4f46e5 100%)',
+        badgeCount: canManageAnySector ? headerStats.pendingActionCount : undefined
+      },
+      {
+        id: 'challenges',
+        label: 'Desafios',
+        icon: Flame,
+        glowColor: 'rgba(245, 158, 11, 0.58)',
+        beadGradient: 'linear-gradient(135deg, #fbbf24 0%, #ea580c 100%)',
+        badgeCount: openChallengesCount
+      }
+    );
+
+    if (canManageAnySector) {
+      tabs.push({
+        id: 'portfolio',
+        label: 'Portfólio & A3',
+        icon: Kanban,
+        glowColor: 'rgba(139, 92, 246, 0.58)',
+        beadGradient: 'linear-gradient(135deg, #a78bfa 0%, #6d28d9 100%)'
+      });
+    }
+
+    tabs.push(
+      {
+        id: 'feed',
+        label: 'Feed Inova',
+        icon: Globe,
+        glowColor: 'rgba(16, 185, 129, 0.58)',
+        beadGradient: 'linear-gradient(135deg, #34d399 0%, #059669 100%)',
+        badgeCount: publishedFeedProjects.length
+      },
+      {
+        id: 'ranking',
+        label: 'Ranking',
+        icon: Trophy,
+        glowColor: 'rgba(234, 179, 8, 0.58)',
+        beadGradient: 'linear-gradient(135deg, #facc15 0%, #d97706 100%)'
+      }
+    );
+
+    return tabs;
+  }, [canManageAnySector, headerStats.pendingActionCount, openChallengesCount, publishedFeedProjects.length]);
 
   const activeMeniscusTab = kaizenTabs.find(t => t.id === activeTab) || kaizenTabs[0];
 
-  // Bloqueio completo se Gestor de Área não possui nenhum setor vinculado
-  if (!isPlantAdmin && accessibleSectors.length === 0) {
-    return (
-      <div
-        className={`rounded-3xl border p-10 text-center space-y-4 ${
-          tintedGlass ? 'aptis-glass-dark border-white/10 text-white' : 'aptis-glass-light text-slate-900'
-        }`}
-      >
-        <div
-          className={`w-14 h-14 rounded-2xl mx-auto flex items-center justify-center border ${
-            tintedGlass
-              ? 'bg-amber-500/20 border-amber-500/35 text-amber-300'
-              : 'bg-amber-50 border-amber-200 text-amber-600'
-          }`}
-        >
-          <Lock className="w-7 h-7" />
-        </div>
-        <h2 className="text-xl font-black">Nenhuma Área Vinculada ao Seu Perfil</h2>
-        <p className={`text-sm max-w-lg mx-auto ${tintedGlass ? 'text-slate-300' : 'text-slate-600'}`}>
-          Por política de governança e privacidade do Aptis Kaizen, cada gestor acompanha o funil apenas das áreas atribuídas ao seu usuário ({effectiveUser.email}). Solicite ao Administrador da Planta que vincule seus setores em <strong>Áreas &amp; Gestores</strong>.
-        </p>
-        {isSimulatingManager && (
-          <button
-            type="button"
-            onClick={() => simulateAreaManager(null)}
-            className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-bold cursor-pointer"
-          >
-            Sair da Simulação e Voltar para Admin
-          </button>
-        )}
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-6 w-full pb-12">
+      {/* AVISO DE MODO COLABORADOR / SIMULAÇÃO SEM SETOR GERENCIAL */}
+      {!canManageAnySector && (
+        <div
+          className={`p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 text-xs ${
+            tintedGlass
+              ? 'bg-amber-500/10 border-amber-500/30 text-amber-100'
+              : 'bg-amber-50 border-amber-200 text-amber-900'
+          }`}
+        >
+          <div className="flex items-center gap-2.5">
+            <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+            <span>
+              <strong>Modo Colaborador Proponente:</strong> Você pode enviar ideias para qualquer área, acompanhar os feedbacks personalizados dos gestores, participar de Desafios e interagir no Feed Inova e Ranking.
+            </span>
+          </div>
+          {isSimulatingManager && (
+            <button
+              type="button"
+              onClick={() => simulateAreaManager(null)}
+              className="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-xl font-bold cursor-pointer"
+            >
+              Sair da Simulação
+            </button>
+          )}
+        </div>
+      )}
+
       {/* =====================================================================
-          1. CABEÇALHO EXECUTIVO EM VIDRO ESPECULAR (PADRÃO APTIS SKILLS/ROUTINE)
+          1. CABEÇALHO EXECUTIVO EM VIDRO ESPECULAR (MELHORIA FOCADA + INOVA)
          ===================================================================== */}
       <div
         className={`rounded-3xl p-6 relative overflow-hidden transition-all duration-500 ${
@@ -541,7 +699,7 @@ export default function KaizenManagerModule() {
                     : 'text-blue-700 bg-blue-50 border-blue-200'
                 }`}
               >
-                <Sparkles className="w-3 h-3" /> Plataforma Inova &amp; Melhoria Contínua
+                <Sparkles className="w-3 h-3" /> Melhoria Focada WCM • A3 PDCA • Mural Inova
               </span>
               <span className={`text-xs ${tintedGlass ? 'text-slate-400' : 'text-slate-500'}`}>
                 Unidade: {currentTenant.name} • Escopo: {activeSectorLabel}
@@ -552,18 +710,21 @@ export default function KaizenManagerModule() {
                 tintedGlass ? 'text-white' : 'text-slate-900'
               }`}
             >
-              Aptis Kaizen • Plataforma de Melhorias &amp; Mural Inova
+              Aptis Kaizen • Gestão de Ideias, Aprovação &amp; Execução
             </h1>
-            <p className={`text-xs sm:text-sm mt-1 ${tintedGlass ? 'text-slate-300' : 'text-slate-600'}`}>
-              Gestão isolada por área com relatórios A3 (PDCA), vitrine social da planta exclusiva para projetos concluídos, curtidas, Yokoten e Ranking de Inovadores.
+            <p className={`text-xs sm:text-sm mt-1 max-w-3xl ${tintedGlass ? 'text-slate-300' : 'text-slate-600'}`}>
+              Ciclo ponta a ponta de Melhoria Focada: captação no Gemba e Desafios, Triagem com Matriz Impacto×Esforço, Aprovação com Payback, Marcos de Execução com Relatório A3 (5 Porquês &amp; 5W2H) e vitrine Yokoten.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
             {accessibleProjects.length === 0 && isPlantAdmin ? (
               <button
-                onClick={() => setProjects(INITIAL_KAIZEN_PROJECTS)}
-                title="Carregar exemplos de Kaizen para teste"
+                onClick={() => {
+                  setProjects(INITIAL_KAIZEN_PROJECTS);
+                  setChallenges(INITIAL_KAIZEN_CHALLENGES);
+                }}
+                title="Carregar exemplos de Kaizen e Desafios para teste"
                 className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl border transition-colors cursor-pointer ${
                   tintedGlass
                     ? 'aptis-glass-subcard text-slate-200 hover:text-white'
@@ -573,7 +734,7 @@ export default function KaizenManagerModule() {
                 <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
                 Carregar Exemplos
               </button>
-            ) : accessibleProjects.length > 0 ? (
+            ) : canManageAnySector && accessibleProjects.length > 0 ? (
               <button
                 onClick={() => {
                   const confirmMsg = isPlantAdmin
@@ -591,7 +752,11 @@ export default function KaizenManagerModule() {
                     }
                   }
                 }}
-                title={isPlantAdmin ? 'Limpar todos os projetos Kaizen' : 'Limpar apenas os Kaizens das suas áreas'}
+                title={
+                  isPlantAdmin
+                    ? 'Limpar todos os projetos Kaizen'
+                    : 'Limpar apenas os Kaizens das suas áreas'
+                }
                 className={`inline-flex items-center gap-1 px-2.5 py-2 text-xs transition-colors cursor-pointer rounded-xl ${
                   tintedGlass
                     ? 'text-slate-400 hover:text-rose-400 hover:bg-rose-500/15'
@@ -603,21 +768,26 @@ export default function KaizenManagerModule() {
               </button>
             ) : null}
 
-            <button
-              onClick={() => setIsExcelImporterOpen(true)}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl border transition-all cursor-pointer ${
-                tintedGlass
-                  ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border-emerald-400/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
-                  : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-300'
-              }`}
-              title="Importar ideias Kaizen a partir do Excel"
-            >
-              <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
-              Importar Excel
-            </button>
+            {canManageAnySector && (
+              <button
+                onClick={() => setIsExcelImporterOpen(true)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl border transition-all cursor-pointer ${
+                  tintedGlass
+                    ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border-emerald-400/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
+                    : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-300'
+                }`}
+                title="Importar ideias Kaizen a partir do Excel"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+                Importar Excel
+              </button>
+            )}
 
             <button
-              onClick={() => setIsNewModalOpen(true)}
+              onClick={() => {
+                setWorkspaceSubTab('submeter');
+                setActiveTab('workspace');
+              }}
               className="inline-flex items-center justify-center gap-2 px-4 py-2 text-white text-xs font-bold rounded-xl transition-all cursor-pointer"
               style={{
                 background: 'linear-gradient(135deg, #2563eb 0%, #06b6d4 100%)',
@@ -627,12 +797,12 @@ export default function KaizenManagerModule() {
               }}
             >
               <Plus className="w-4 h-4" />
-              Novo Projeto Kaizen
+              Submeter Ideia
             </button>
           </div>
         </div>
 
-        {/* KPI Cards Rápidos (restritos às áreas do usuário logado) */}
+        {/* KPI Cards Rápidos do Escopo */}
         <div
           className={`relative z-10 grid grid-cols-2 md:grid-cols-4 gap-3.5 mt-6 pt-5 border-t ${
             tintedGlass ? 'border-white/[0.08]' : 'border-slate-200/80'
@@ -648,12 +818,17 @@ export default function KaizenManagerModule() {
                 tintedGlass ? 'text-slate-400' : 'text-slate-500'
               }`}
             >
-              <span>{isPlantAdmin ? 'Total de Kaizens' : 'Kaizens da Área'}</span>
+              <span>{canManageAnySector ? 'Iniciativas no Escopo' : 'Kaizens no Mural'}</span>
               <Sparkles className="w-4 h-4 text-slate-400" />
             </div>
             <p className={`text-2xl font-black font-mono mt-1.5 ${tintedGlass ? 'text-white' : 'text-slate-900'}`}>
-              {totalScopedProjects}
+              {headerStats.total}
             </p>
+            {canManageAnySector && (
+              <span className="text-[10px] text-cyan-400 font-semibold">
+                {headerStats.pendingActionCount} aguardando decisão
+              </span>
+            )}
           </div>
 
           <div
@@ -670,8 +845,11 @@ export default function KaizenManagerModule() {
               <CheckCircle2 className="w-4 h-4 text-emerald-400" />
             </div>
             <p className={`text-2xl font-black font-mono mt-1.5 ${tintedGlass ? 'text-emerald-400' : 'text-emerald-600'}`}>
-              {standardizedScopedCount}
+              {headerStats.completedCount}
             </p>
+            <span className="text-[10px] text-slate-400">
+              {publishedFeedProjects.length} publicados no Feed Inova
+            </span>
           </div>
 
           <div
@@ -684,15 +862,18 @@ export default function KaizenManagerModule() {
                 tintedGlass ? 'text-cyan-300' : 'text-cyan-700'
               }`}
             >
-              <span>Economia Financeira</span>
+              <span>Economia Realizada</span>
               <DollarSign className="w-4 h-4 text-cyan-400" />
             </div>
             <div className="mt-1.5 flex items-baseline gap-1">
               <span className={`text-2xl font-black font-mono ${tintedGlass ? 'text-cyan-300' : 'text-slate-900'}`}>
-                R$ {(totalScopedSavings / 1000).toFixed(0)}k
+                {formatCurrencyBRL(headerStats.realizedSavings, true)}
               </span>
               <span className="text-[11px] text-slate-400 font-mono">/ano</span>
             </div>
+            <span className="text-[10px] text-slate-400 font-mono">
+              Proj.: {formatCurrencyBRL(headerStats.projectedSavings, true)}
+            </span>
           </div>
 
           <div
@@ -710,10 +891,13 @@ export default function KaizenManagerModule() {
             </div>
             <div className="mt-1.5 flex items-baseline gap-1">
               <span className={`text-2xl font-black font-mono ${tintedGlass ? 'text-blue-400' : 'text-blue-600'}`}>
-                {totalScopedHours}h
+                {headerStats.monthlyHours}h
               </span>
               <span className="text-[11px] text-slate-400 font-mono">/mês</span>
             </div>
+            <span className="text-[10px] text-slate-400">
+              {openChallengesCount} desafio(s) aberto(s)
+            </span>
           </div>
         </div>
       </div>
@@ -734,8 +918,8 @@ export default function KaizenManagerModule() {
       {/* =====================================================================
           2. TRILHO MENISCUS LIQUID BEAD & CÁPSULA SETORIAL COM ISOLAMENTO
          ===================================================================== */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="relative inline-flex self-start max-w-full overflow-x-auto pb-1 lg:pb-0">
+      <div className="flex flex-col 2xl:flex-row 2xl:items-center justify-between gap-3">
+        <div className="relative inline-flex self-start max-w-full overflow-x-auto pb-1 2xl:pb-0">
           <div
             className="absolute -inset-2 rounded-full blur-2xl opacity-45 pointer-events-none transition-all duration-500"
             style={{
@@ -752,8 +936,8 @@ export default function KaizenManagerModule() {
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`relative px-4 py-2 rounded-full text-xs font-bold flex items-center gap-2 transition-all duration-500 whitespace-nowrap cursor-pointer ${
-                    isSelected ? 'text-white scale-[1.03]' : 'text-slate-400 hover:text-slate-200'
+                  className={`relative px-3.5 py-2 rounded-full text-xs font-bold flex items-center gap-1.5 transition-all duration-500 whitespace-nowrap cursor-pointer ${
+                    isSelected ? 'text-white scale-[1.02]' : 'text-slate-400 hover:text-slate-200'
                   }`}
                   style={
                     isSelected
@@ -769,7 +953,7 @@ export default function KaizenManagerModule() {
                   {typeof tab.badgeCount === 'number' && tab.badgeCount > 0 && (
                     <span
                       className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full ${
-                        isSelected ? 'bg-white/25 text-white' : 'bg-emerald-500/20 text-emerald-300'
+                        isSelected ? 'bg-white/25 text-white' : 'bg-cyan-500/20 text-cyan-300'
                       }`}
                     >
                       {tab.badgeCount}
@@ -781,301 +965,160 @@ export default function KaizenManagerModule() {
           </div>
         </div>
 
-        {/* Cápsula Setorial à Direita (restrita ao escopo do gestor) */}
-        <div
-          className={`flex items-center gap-2.5 px-3.5 py-2 rounded-2xl shrink-0 ${
-            tintedGlass
-              ? 'aptis-glass-subcard text-white'
-              : 'bg-white border border-slate-200 shadow-2xs text-slate-800'
-          }`}
-        >
-          <label
-            htmlFor="kaizen-sector-select"
-            className={`text-xs font-bold uppercase tracking-wider whitespace-nowrap flex items-center gap-1.5 ${
-              tintedGlass ? 'text-slate-300' : 'text-slate-600'
-            }`}
-          >
-            <Building2 className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Área / Setor:</span>
-          </label>
-          <select
-            id="kaizen-sector-select"
-            value={effectiveSectorFilter}
-            onChange={e => setSectorFilter(e.target.value)}
-            className={`text-xs font-bold bg-transparent outline-none cursor-pointer min-w-[170px] ${
+        {/* Cápsula Setorial à Direita (visível para Gestores e Admins) */}
+        {canManageAnySector && (
+          <div
+            className={`flex items-center gap-2.5 px-3.5 py-2 rounded-2xl shrink-0 self-start 2xl:self-auto ${
               tintedGlass
-                ? 'text-cyan-300 [&>option]:bg-slate-900 [&>option]:text-white'
-                : 'text-slate-900 [&>option]:bg-white [&>option]:text-slate-900'
+                ? 'aptis-glass-subcard text-white'
+                : 'bg-white border border-slate-200 shadow-2xs text-slate-800'
             }`}
           >
-            {isPlantAdmin && (
-              <option value="all" className="py-1">
-                🏭 Fábrica Inteira (Todos)
-              </option>
-            )}
-            {!isPlantAdmin && accessibleSectors.length > 1 && (
-              <option value="all" className="py-1">
-                Minhas Áreas ({accessibleSectors.length})
-              </option>
-            )}
-            {accessibleSectors.map(sec => (
-              <option key={sec.id} value={sec.id} className="py-1">
-                {sec.name} ({sec.code})
-              </option>
-            ))}
-          </select>
-
-          {isPlantAdmin ? (
-            <button
-              type="button"
-              onClick={() => setIsSectorModalOpen(true)}
-              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                tintedGlass ? 'hover:bg-white/10 text-cyan-400' : 'hover:bg-slate-100 text-blue-600'
+            <label
+              htmlFor="kaizen-sector-select"
+              className={`text-xs font-bold uppercase tracking-wider whitespace-nowrap flex items-center gap-1.5 ${
+                tintedGlass ? 'text-slate-300' : 'text-slate-600'
               }`}
-              title="Gerenciar Setores & Gestores da Planta"
             >
-              <PlusCircle className="w-4 h-4" />
-            </button>
-          ) : (
-            <span
-              className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+              <Building2 className="w-3.5 h-3.5 text-cyan-400" />
+              <span>Área / Setor:</span>
+            </label>
+            <select
+              id="kaizen-sector-select"
+              value={effectiveSectorFilter}
+              onChange={e => setSectorFilter(e.target.value)}
+              className={`text-xs font-bold bg-transparent outline-none cursor-pointer min-w-[170px] ${
                 tintedGlass
-                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  ? 'text-cyan-300 [&>option]:bg-slate-900 [&>option]:text-white'
+                  : 'text-slate-900 [&>option]:bg-white [&>option]:text-slate-900'
               }`}
-              title="Gestão do funil restrita às áreas vinculadas ao seu perfil"
             >
-              <Lock className="w-3 h-3" />
-              Área Restrita
-            </span>
-          )}
-        </div>
+              {isPlantAdmin && (
+                <option value="all" className="py-1">
+                  🏭 Fábrica Inteira (Todos)
+                </option>
+              )}
+              {!isPlantAdmin && accessibleSectors.length > 1 && (
+                <option value="all" className="py-1">
+                  Minhas Áreas ({accessibleSectors.length})
+                </option>
+              )}
+              {accessibleSectors.map(sec => (
+                <option key={sec.id} value={sec.id} className="py-1">
+                  {sec.name} ({sec.code})
+                </option>
+              ))}
+            </select>
+
+            {isPlantAdmin ? (
+              <button
+                type="button"
+                onClick={() => setIsSectorModalOpen(true)}
+                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                  tintedGlass ? 'hover:bg-white/10 text-cyan-400' : 'hover:bg-slate-100 text-blue-600'
+                }`}
+                title="Gerenciar Setores & Gestores da Planta"
+              >
+                <PlusCircle className="w-4 h-4" />
+              </button>
+            ) : (
+              <span
+                className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                  tintedGlass
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                }`}
+                title="Gestão do funil restrita às áreas vinculadas ao seu perfil"
+              >
+                <Lock className="w-3 h-3" />
+                Área Restrita
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* =====================================================================
-          3. CONTEÚDO DINÂMICO POR ABA
+          3. CONTEÚDO DINÂMICO DAS 6 ABAS
          ===================================================================== */}
 
-      {/* ABA 1: FUNIL & QUADRO KANBAN (ISOLADO POR GESTOR) */}
-      {activeTab === 'kanban' && (
-        <div className="space-y-4">
-          <div
-            className={`p-3.5 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-3 text-xs transition-all ${
-              tintedGlass ? 'aptis-glass-dark text-white' : 'aptis-glass-light text-slate-900'
-            }`}
-          >
-            <div className="relative w-full sm:flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={search}
-                onChange={e => setSearch(e.target.value)}
-                placeholder="Buscar no seu funil por título, líder ou participante..."
-                className={`w-full rounded-xl pl-9 pr-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500 ${
-                  tintedGlass
-                    ? 'aptis-glass-input text-white placeholder-slate-400'
-                    : 'bg-slate-50 border border-slate-200 text-slate-900 placeholder-slate-400 focus:bg-white'
-                }`}
-              />
-            </div>
-
-            <div className="flex items-center gap-2 w-full sm:w-auto overflow-x-auto">
-              <div
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-xl ${
-                  tintedGlass
-                    ? 'aptis-glass-subcard text-white'
-                    : 'bg-white border border-slate-200 text-slate-800'
-                }`}
-              >
-                <Filter className="w-3.5 h-3.5 text-cyan-400" />
-                <span className={`text-xs font-medium ${tintedGlass ? 'text-slate-300' : 'text-slate-500'}`}>
-                  Nível:
-                </span>
-                <select
-                  value={levelFilter}
-                  onChange={e => setLevelFilter(e.target.value)}
-                  className={`text-xs font-bold bg-transparent focus:outline-none cursor-pointer ${
-                    tintedGlass
-                      ? 'text-cyan-300 [&>option]:bg-slate-900 [&>option]:text-white'
-                      : 'text-slate-900 [&>option]:bg-white [&>option]:text-slate-900'
-                  }`}
-                >
-                  <option value="all">Todos os Níveis</option>
-                  <option value="quick">⚡ Quick Kaizen</option>
-                  <option value="standard">🛠️ Standard Kaizen</option>
-                  <option value="major">🏭 Major Kaizen</option>
-                  <option value="advanced">🔬 Advanced Kaizen</option>
-                </select>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-            {STAGES.map(stage => {
-              const stageProjects = filteredProjects.filter(p => p.stage === stage.id);
-
-              return (
-                <div
-                  key={stage.id}
-                  className={`rounded-3xl p-4 space-y-3 flex flex-col min-h-[520px] transition-all duration-500 ${
-                    tintedGlass ? 'aptis-glass-dark text-white' : 'aptis-glass-light text-slate-900'
-                  }`}
-                >
-                  <div
-                    className={`flex items-center justify-between pb-3 border-b ${
-                      tintedGlass ? 'border-white/10' : 'border-slate-200/80'
-                    }`}
-                  >
-                    <span
-                      className={`font-black text-xs uppercase tracking-wider flex items-center gap-2 ${
-                        tintedGlass ? 'text-white' : 'text-slate-800'
-                      }`}
-                    >
-                      <span className={`w-2.5 h-2.5 rounded-full ${stage.dot}`} />
-                      {stage.label}
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded-full font-bold font-mono text-[11px] ${
-                        tintedGlass
-                          ? 'bg-white/10 text-slate-200 border border-white/15'
-                          : 'bg-white text-slate-700 border border-slate-200'
-                      }`}
-                    >
-                      {stageProjects.length}
-                    </span>
-                  </div>
-
-                  <div className="space-y-3 flex-1 overflow-y-auto pr-0.5">
-                    {stageProjects.map(p => (
-                      <div
-                        key={p.id}
-                        className={`rounded-2xl p-3.5 transition-all space-y-2.5 ${
-                          tintedGlass
-                            ? 'aptis-glass-subcard aptis-glass-subcard-interactive text-white'
-                            : 'bg-white border border-slate-200/90 hover:border-blue-400 shadow-xs hover:shadow-md text-slate-900'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1">
-                          <KaizenLevelBadge level={p.level} tintedGlass={tintedGlass} />
-                          <span className="text-[10px] text-slate-400 font-mono">{p.createdAt}</span>
-                        </div>
-
-                        {p.replicatedFromTitle && (
-                          <div className="text-[10px] font-semibold text-cyan-400 flex items-center gap-1">
-                            <Repeat2 className="w-3 h-3 shrink-0" />
-                            <span className="truncate">Yokoten de {p.replicatedFromSector}</span>
-                          </div>
-                        )}
-
-                        <h4 className={`font-bold text-xs leading-snug ${tintedGlass ? 'text-white' : 'text-slate-900'}`}>
-                          {p.title}
-                        </h4>
-
-                        <div className={`text-[11px] space-y-0.5 ${tintedGlass ? 'text-slate-400' : 'text-slate-500'}`}>
-                          <p>
-                            Setor: <strong className={tintedGlass ? 'text-slate-200' : 'text-slate-700'}>{p.sector}</strong> ({p.area})
-                          </p>
-                          <p>
-                            Líder: <strong className={tintedGlass ? 'text-slate-200' : 'text-slate-700'}>{p.leaderName}</strong>
-                          </p>
-                        </div>
-
-                        {(p.estimatedSavingsAnnual > 0 || p.hoursSavedMonthly > 0) && (
-                          <div
-                            className={`p-2 rounded-xl border flex items-center justify-between text-[10px] font-mono ${
-                              tintedGlass ? 'bg-slate-950/60 border-white/10' : 'bg-slate-50 border-slate-100'
-                            }`}
-                          >
-                            {p.estimatedSavingsAnnual > 0 && (
-                              <span className={`font-bold ${tintedGlass ? 'text-emerald-400' : 'text-emerald-700'}`}>
-                                R$ {p.estimatedSavingsAnnual.toLocaleString('pt-BR')}/ano
-                              </span>
-                            )}
-                            {p.hoursSavedMonthly > 0 && (
-                              <span className={`font-bold ${tintedGlass ? 'text-cyan-300' : 'text-blue-700'}`}>
-                                {p.hoursSavedMonthly}h/mês
-                              </span>
-                            )}
-                          </div>
-                        )}
-
-                        <div
-                          className={`pt-2 border-t flex items-center justify-between gap-2 ${
-                            tintedGlass ? 'border-white/10' : 'border-slate-100'
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => setSelectedA3State({ project: p, readOnly: false })}
-                            className={`text-[11px] font-bold hover:underline flex items-center gap-1 cursor-pointer ${
-                              tintedGlass ? 'text-cyan-400 hover:text-cyan-300' : 'text-blue-600 hover:text-blue-800'
-                            }`}
-                          >
-                            <FileText className="w-3.5 h-3.5" />
-                            Ver A3
-                          </button>
-
-                          {stage.id !== 'standardized' ? (
-                            <button
-                              type="button"
-                              onClick={() => handleAdvanceStage(p.id, p.stage)}
-                              className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-colors flex items-center gap-1 cursor-pointer ${
-                                tintedGlass
-                                  ? 'bg-white/10 hover:bg-blue-600 text-slate-200 hover:text-white border border-white/10'
-                                  : 'bg-slate-100 hover:bg-blue-600 hover:text-white text-slate-700'
-                              }`}
-                              title="Avançar para próxima etapa do funil"
-                            >
-                              <span>Avançar</span>
-                              <ArrowRight className="w-3 h-3" />
-                            </button>
-                          ) : p.isPublishedToFeed ? (
-                            <button
-                              type="button"
-                              onClick={() => setActiveTab('feed')}
-                              className={`px-2 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 border cursor-pointer ${
-                                tintedGlass
-                                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35'
-                                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                              }`}
-                              title="Projeto visível no Feed Inova da fábrica"
-                            >
-                              <Globe className="w-3 h-3" />
-                              <span>No Feed</span>
-                              <span className="inline-flex items-center gap-0.5 text-rose-300 ml-0.5">
-                                <Heart className="w-2.5 h-2.5 fill-current" />
-                                {getKaizenLikesCount(p)}
-                              </span>
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => handlePublishToFeed(p.id)}
-                              className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-emerald-600 hover:bg-emerald-500 text-white flex items-center gap-1 cursor-pointer shadow-xs"
-                              title="Publicar este projeto concluído no Mural Inova para toda a fábrica ver e curtir"
-                            >
-                              <Globe className="w-3 h-3" />
-                              <span>Subir p/ Feed</span>
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-
-                    {stageProjects.length === 0 && (
-                      <div className="p-6 text-center text-slate-400 italic text-xs">
-                        Nenhum Kaizen nesta etapa.
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+      {/* ABA 1: PAINEL EXECUTIVO EM TEMPO REAL */}
+      {activeTab === 'dashboard' && canManageAnySector && (
+        <KaizenRealtimeDashboard
+          projects={scopedProjects}
+          challenges={scopedChallenges}
+          scopeLabel={activeSectorLabel}
+          onOpenWorkspaceItem={handleOpenWorkspaceItem}
+          onNavigateTab={setActiveTab}
+          onOpenA3={(project, readOnly) => setSelectedA3State({ project, readOnly })}
+          tintedGlass={tintedGlass}
+        />
       )}
 
-      {/* ABA 2: FEED INOVA DA PLANTA (PÚBLICO - SOMENTE PROJETOS CONCLUÍDOS) */}
+      {/* ABA 2: GESTÃO INDIVIDUAL DE IDEIAS POR ÁREA (SUBMETER • TRIAGEM • APROVAÇÃO • EXECUÇÃO) */}
+      {activeTab === 'workspace' && (
+        <KaizenAreaWorkspace
+          allProjects={safeProjects}
+          scopedProjects={scopedProjects}
+          plantSectors={safePlantSectors}
+          allowedSectors={accessibleSectors}
+          challenges={safeChallenges}
+          effectiveUser={effectiveUser}
+          tenantId={currentTenant.id}
+          canManageScope={canManageAnySector}
+          activeSubTab={workspaceSubTab}
+          onChangeSubTab={setWorkspaceSubTab}
+          selectedProjectId={workspaceSelectedId}
+          onSelectProjectId={setWorkspaceSelectedId}
+          preselectedChallenge={preselectedChallenge}
+          onClearPreselectedChallenge={() => setPreselectedChallenge(null)}
+          onAddProject={handleAddProject}
+          onUpdateProject={handleUpdateProject}
+          onPublishToFeed={id => handlePublishToFeed(id)}
+          onOpenA3={(project, readOnly) => setSelectedA3State({ project, readOnly })}
+          onNotify={showToast}
+          tintedGlass={tintedGlass}
+        />
+      )}
+
+      {/* ABA 3: DESAFIOS & CAMPANHAS DE MELHORIA FOCADA */}
+      {activeTab === 'challenges' && (
+        <KaizenChallengesPanel
+          challenges={safeChallenges}
+          allProjects={safeProjects}
+          plantSectors={safePlantSectors}
+          allowedSectors={accessibleSectors}
+          effectiveUser={effectiveUser}
+          tenantId={currentTenant.id}
+          onAddChallenge={handleAddChallenge}
+          onUpdateChallengeStatus={handleUpdateChallengeStatus}
+          onSubmitIdeaForChallenge={handleSubmitIdeaForChallenge}
+          tintedGlass={tintedGlass}
+        />
+      )}
+
+      {/* ABA 4: PORTFÓLIO, KANBAN, ROI & CENTRAL A3 */}
+      {activeTab === 'portfolio' && canManageAnySector && (
+        <KaizenPortfolioPanel
+          filteredProjects={filteredPortfolioProjects}
+          scopedProjects={scopedProjects}
+          allowedSectors={accessibleSectors}
+          isPlantAdmin={isPlantAdmin}
+          search={search}
+          onSearchChange={setSearch}
+          levelFilter={levelFilter}
+          onLevelFilterChange={setLevelFilter}
+          onAdvanceStage={handleAdvanceStage}
+          onPublishToFeed={id => handlePublishToFeed(id)}
+          onGoToFeed={() => setActiveTab('feed')}
+          onOpenA3={(project, readOnly) => setSelectedA3State({ project, readOnly })}
+          onOpenNewModal={() => setIsNewModalOpen(true)}
+          onOpenWorkspaceItem={handleOpenWorkspaceItem}
+          tintedGlass={tintedGlass}
+        />
+      )}
+
+      {/* ABA 5: FEED INOVA DA PLANTA (PÚBLICO - SOMENTE PROJETOS CONCLUÍDOS) */}
       {activeTab === 'feed' && (
         <KaizenInovaFeedPanel
           allProjects={safeProjects}
@@ -1095,7 +1138,7 @@ export default function KaizenManagerModule() {
         />
       )}
 
-      {/* ABA 3: RANKING INOVA & HALL DA FAMA (PÚBLICO - PROJETOS CONCLUÍDOS & CURTIDOS) */}
+      {/* ABA 6: RANKING INOVA & HALL DA FAMA (PÚBLICO) */}
       {activeTab === 'ranking' && (
         <KaizenInovaRankingPanel
           allProjects={safeProjects}
@@ -1104,120 +1147,6 @@ export default function KaizenManagerModule() {
           onOpenA3={(project, readOnly) => setSelectedA3State({ project, readOnly })}
           tintedGlass={tintedGlass}
         />
-      )}
-
-      {/* ABA 4: DISTRIBUIÇÃO POR SETORES (ISOLADO AO ESCOPO DO GESTOR) */}
-      {activeTab === 'sectors' && (
-        <KaizenSectorMatrix
-          projects={accessibleProjects}
-          allowedSectors={accessibleSectors}
-          canViewAllSectors={isPlantAdmin}
-          onOpenA3={p => setSelectedA3State({ project: p, readOnly: false })}
-          tintedGlass={tintedGlass}
-        />
-      )}
-
-      {/* ABA 5: CENTRAL DE RELATÓRIOS A3 (ISOLADO AO ESCOPO DO GESTOR) */}
-      {activeTab === 'a3_central' && (
-        <div className="space-y-4">
-          <div
-            className={`p-5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all ${
-              tintedGlass ? 'aptis-glass-dark text-white border-white/10' : 'aptis-glass-light text-slate-900'
-            }`}
-          >
-            <div>
-              <h3 className={`text-base font-bold flex items-center gap-2 ${tintedGlass ? 'text-white' : 'text-slate-900'}`}>
-                <FileText className={`w-5 h-5 ${tintedGlass ? 'text-cyan-400' : 'text-blue-600'}`} />
-                Central de Relatórios A3 (Metodologia PDCA)
-              </h3>
-              <p className={`text-xs ${tintedGlass ? 'text-slate-400' : 'text-slate-500'}`}>
-                Acesse, edite ou imprima os formulários A3 das suas áreas seguindo o padrão Toyota.
-              </p>
-            </div>
-
-            <button
-              onClick={() => setIsNewModalOpen(true)}
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs"
-            >
-              <Plus className="w-4 h-4" />
-              Novo Relatório A3
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {filteredProjects.map(p => (
-              <div
-                key={p.id}
-                className={`p-5 rounded-2xl border transition-all flex flex-col justify-between space-y-4 ${
-                  tintedGlass
-                    ? 'aptis-glass-dark border-white/10 hover:border-cyan-400/40 text-white'
-                    : 'aptis-glass-light hover:border-blue-400 text-slate-900'
-                }`}
-              >
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <KaizenLevelBadge level={p.level} tintedGlass={tintedGlass} />
-                      {p.isPublishedToFeed && p.stage === 'standardized' && (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                          🌐 No Feed
-                        </span>
-                      )}
-                    </div>
-                    <span className="text-[11px] font-bold text-slate-400 font-mono">{p.createdAt}</span>
-                  </div>
-
-                  <h4 className={`text-sm font-bold leading-snug ${tintedGlass ? 'text-white' : 'text-slate-900'}`}>
-                    {p.title}
-                  </h4>
-
-                  <p className={`text-xs line-clamp-2 ${tintedGlass ? 'text-slate-300' : 'text-slate-600'}`}>
-                    {p.a3.problemStatement}
-                  </p>
-
-                  <div
-                    className={`p-3 rounded-xl border text-xs space-y-1 ${
-                      tintedGlass ? 'aptis-glass-subcard border-white/10' : 'bg-blue-50/50 border-blue-100'
-                    }`}
-                  >
-                    <span className={`text-[10px] font-bold uppercase block ${tintedGlass ? 'text-cyan-400' : 'text-blue-800'}`}>
-                      Causa Raiz Identificada (5 Porquês):
-                    </span>
-                    <p className={`text-[11px] font-medium ${tintedGlass ? 'text-slate-200' : 'text-slate-800'}`}>
-                      {p.a3.fiveWhys.rootCause || 'Em investigação'}
-                    </p>
-                  </div>
-                </div>
-
-                <div
-                  className={`pt-3 border-t flex items-center justify-between text-xs ${
-                    tintedGlass ? 'border-white/10' : 'border-slate-200/80'
-                  }`}
-                >
-                  <div className={`text-[11px] ${tintedGlass ? 'text-slate-400' : 'text-slate-500'}`}>
-                    <span>
-                      Líder: <strong className={tintedGlass ? 'text-white' : 'text-slate-700'}>{p.leaderName}</strong>
-                    </span>
-                    <span className="mx-1.5">•</span>
-                    <span>{p.sector}</span>
-                  </div>
-
-                  <button
-                    onClick={() => setSelectedA3State({ project: p, readOnly: false })}
-                    className={`px-3.5 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer ${
-                      tintedGlass
-                        ? 'bg-cyan-500 hover:bg-cyan-400 text-slate-950'
-                        : 'bg-slate-900 hover:bg-blue-600 text-white'
-                    }`}
-                  >
-                    <FileText className="w-3.5 h-3.5" />
-                    Abrir A3
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
       )}
 
       {/* MODAIS DO MÓDULO */}
@@ -1251,9 +1180,7 @@ export default function KaizenManagerModule() {
             } else {
               handleUnpublishFromFeed(proj.id);
             }
-            setSelectedA3State(prev =>
-              prev ? { ...prev, project: { ...prev.project, isPublishedToFeed: publish } } : null
-            );
+            setSelectedA3State(null);
           }}
           tintedGlass={tintedGlass}
         />
@@ -1262,11 +1189,7 @@ export default function KaizenManagerModule() {
       <SmartExcelImporterModal
         isOpen={isExcelImporterOpen}
         onClose={() => setIsExcelImporterOpen(false)}
-        toolTitle={EXCEL_IMPORT_CONFIGS['kaizen-manager'].toolTitle}
-        subtitle={EXCEL_IMPORT_CONFIGS['kaizen-manager'].subtitle}
-        templateFilename={EXCEL_IMPORT_CONFIGS['kaizen-manager'].templateFilename}
-        columns={EXCEL_IMPORT_CONFIGS['kaizen-manager'].columns}
-        sampleRows={EXCEL_IMPORT_CONFIGS['kaizen-manager'].sampleRows}
+        {...EXCEL_IMPORT_CONFIGS['kaizen-manager']}
         onImport={handleImportKaizenExcel}
       />
     </div>

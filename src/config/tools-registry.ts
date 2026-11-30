@@ -79,19 +79,19 @@ export const TOOLS_REGISTRY: ToolDefinition[] = [
   {
     id: 'kaizen-manager',
     name: 'Aptis Kaizen',
-    shortDescription: 'Gestor de melhoria contínua, funil A3 e redução de perdas no chão de fábrica.',
-    fullDescription: 'Engaje o time na cultura Lean de melhoria contínua. Canalize sugestões dos operadores, estruture a validação técnica, acompanhe o plano de implementação e evidencie os ganhos de produtividade, segurança e financeiros.',
+    shortDescription: 'Plataforma de Melhoria Focada WCM: submissão de ideias, triagem Impacto×Esforço, aprovação, A3 PDCA e Mural Inova.',
+    fullDescription: 'Conduza o ciclo completo de Melhoria Focada no chão de fábrica. Capte ideias dos operadores ou lance Desafios por setor, realize triagem técnica com Matriz Impacto×Esforço e feedback personalizado ao autor, delibere orçamento/payback na Área de Aprovação, acompanhe marcos de execução integrados ao Relatório A3 (5 Porquês + 5W2H) e dissemine boas práticas via Yokoten no Feed Inova.',
     category: 'Melhoria Contínua',
     route: '/dashboard/tools/kaizen-manager',
     iconName: 'TrendingUp',
     status: 'active',
-    badge: 'Inovação Lean',
+    badge: 'Melhoria Focada & A3',
     recommendedPlan: 'pro',
     keyFeatures: [
-      'Funil de 4 etapas: Ideação, Análise, Implementação e Concluído',
-      'Cálculo de impacto financeiro (R$) e horas salvas',
-      'Categorização por Segurança, Qualidade, Custo e Ergonomia',
-      'Histórico de boas práticas e padronização'
+      'Fluxo completo por área: Submissão → Triagem c/ Feedback → Aprovação (CAPEX/Payback) → Execução',
+      'Painel em Tempo Real com Funil de Conversão e Matriz Interativa Impacto × Esforço',
+      'Desafios & Campanhas Temáticas de Melhoria Focada vinculados aos setores da planta',
+      'Relatório A3 PDCA (5 Porquês + 5W2H), Mural Social Inova, Replicação Yokoten e Ranking'
     ],
     colorTheme: {
       bg: 'bg-indigo-600',

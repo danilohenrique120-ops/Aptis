@@ -68,6 +68,11 @@ const CATEGORY_LABELS: Record<
     label: 'Ergonomia & Bem-estar',
     darkClass: 'bg-purple-500/20 text-purple-300 border-purple-500/35',
     lightClass: 'bg-purple-50 text-purple-700 border-purple-200'
+  },
+  automação: {
+    label: 'Automação & Digitalização',
+    darkClass: 'bg-amber-500/20 text-amber-300 border-amber-500/35',
+    lightClass: 'bg-amber-50 text-amber-700 border-amber-200'
   }
 };
 
@@ -267,13 +272,20 @@ export function KaizenInovaFeedPanel({
       level: qpLevel,
       category: qpCategory,
       stage: 'standardized',
+      workflowStatus: 'concluida',
+      progressPercent: 100,
       sectorId: targetSector?.id,
       sector: targetSector?.name || 'Operações Fabris',
       area: qpArea.trim() || 'Chão de Fábrica',
+      authorId: effectiveUser.id,
+      authorName: qpLeaderName.trim() || effectiveUser.name,
       leaderName: qpLeaderName.trim() || effectiveUser.name,
       leaderRole: qpLeaderRole.trim() || 'Líder Kaizen',
       teamMembers: team.length > 0 ? team : [qpLeaderName.trim() || effectiveUser.name],
+      problem: qpBefore.trim(),
+      solution: qpAfter.trim(),
       estimatedSavingsAnnual: savingsNum,
+      realizedSavingsAnnual: savingsNum,
       hoursSavedMonthly: hoursNum,
       createdAt: today,
       completedAt: today,
@@ -535,6 +547,7 @@ export function KaizenInovaFeedPanel({
               <option value="segurança">Segurança &amp; NR</option>
               <option value="ergonomia">Ergonomia</option>
               <option value="custo">Redução de Custo</option>
+              <option value="automação">Automação &amp; IA</option>
             </select>
           </div>
 
@@ -1255,6 +1268,7 @@ export function KaizenInovaFeedPanel({
                       <option value="segurança">Segurança</option>
                       <option value="ergonomia">Ergonomia</option>
                       <option value="custo">Custo</option>
+                      <option value="automação">Automação</option>
                     </select>
                   </div>
                 </div>

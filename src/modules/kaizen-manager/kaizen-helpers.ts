@@ -3,8 +3,12 @@ import type { PlantSector } from '@/types/sectors';
 import type {
   ContributorRanking,
   KaizenBadge,
+  KaizenCategory,
   KaizenLevel,
+  KaizenPriority,
   KaizenProject,
+  KaizenStage,
+  KaizenWorkflowStatus,
   SectorCompletedRanking
 } from './types';
 import { getAccessibleSectors, isPlantAdminUser } from '@/lib/sector-access';
@@ -19,6 +23,296 @@ export const INOVA_LEVEL_POINTS: Record<KaizenLevel, number> = {
 export const INOVA_LEADERSHIP_BONUS = 15;
 export const INOVA_LIKE_POINTS = 5;
 export const INOVA_YOKOTEN_POINTS = 25;
+
+export const WORKFLOW_STATUS_META: Record<
+  KaizenWorkflowStatus,
+  {
+    label: string;
+    shortLabel: string;
+    darkBadge: string;
+    lightBadge: string;
+    dot: string;
+  }
+> = {
+  nova: {
+    label: 'Nova Submissão',
+    shortLabel: 'Nova',
+    darkBadge: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/35',
+    lightBadge: 'bg-cyan-50 text-cyan-700 border-cyan-200',
+    dot: 'bg-cyan-400'
+  },
+  em_triagem: {
+    label: 'Em Triagem da Área',
+    shortLabel: 'Em Triagem',
+    darkBadge: 'bg-blue-500/20 text-blue-300 border-blue-500/35',
+    lightBadge: 'bg-blue-50 text-blue-700 border-blue-200',
+    dot: 'bg-blue-400'
+  },
+  revisao_solicitada: {
+    label: 'Revisão Solicitada',
+    shortLabel: 'Revisão',
+    darkBadge: 'bg-amber-500/20 text-amber-300 border-amber-500/35',
+    lightBadge: 'bg-amber-50 text-amber-700 border-amber-200',
+    dot: 'bg-amber-400'
+  },
+  aguardando_aprovacao: {
+    label: 'Aguardando Aprovação',
+    shortLabel: 'Para Aprovação',
+    darkBadge: 'bg-purple-500/20 text-purple-300 border-purple-500/35',
+    lightBadge: 'bg-purple-50 text-purple-700 border-purple-200',
+    dot: 'bg-purple-400'
+  },
+  aprovada_execucao: {
+    label: 'Aprovada p/ Execução',
+    shortLabel: 'Aprovada',
+    darkBadge: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/35',
+    lightBadge: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+    dot: 'bg-indigo-400'
+  },
+  em_execucao: {
+    label: 'Em Execução no Gemba',
+    shortLabel: 'Em Execução',
+    darkBadge: 'bg-sky-500/20 text-sky-300 border-sky-500/35',
+    lightBadge: 'bg-sky-50 text-sky-700 border-sky-200',
+    dot: 'bg-sky-400'
+  },
+  concluida: {
+    label: 'Concluída & Padronizada',
+    shortLabel: 'Concluída',
+    darkBadge: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35',
+    lightBadge: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    dot: 'bg-emerald-400'
+  },
+  arquivada: {
+    label: 'Não Aprovada / Arquivada',
+    shortLabel: 'Arquivada',
+    darkBadge: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+    lightBadge: 'bg-rose-50 text-rose-700 border-rose-200',
+    dot: 'bg-rose-400'
+  }
+};
+
+export const PRIORITY_META: Record<
+  KaizenPriority,
+  { label: string; darkBadge: string; lightBadge: string }
+> = {
+  baixa: {
+    label: 'Baixa',
+    darkBadge: 'bg-slate-500/20 text-slate-300 border-slate-500/30',
+    lightBadge: 'bg-slate-100 text-slate-600 border-slate-200'
+  },
+  media: {
+    label: 'Média',
+    darkBadge: 'bg-blue-500/20 text-blue-300 border-blue-500/30',
+    lightBadge: 'bg-blue-50 text-blue-700 border-blue-200'
+  },
+  alta: {
+    label: 'Alta',
+    darkBadge: 'bg-amber-500/20 text-amber-300 border-amber-500/35',
+    lightBadge: 'bg-amber-50 text-amber-700 border-amber-200'
+  },
+  critica: {
+    label: 'Crítica',
+    darkBadge: 'bg-rose-500/20 text-rose-300 border-rose-500/35',
+    lightBadge: 'bg-rose-50 text-rose-700 border-rose-200'
+  }
+};
+
+export const KAIZEN_CATEGORY_META: Record<
+  KaizenCategory,
+  {
+    label: string;
+    shortLabel: string;
+    darkClass: string;
+    lightClass: string;
+    barColor: string;
+  }
+> = {
+  produtividade: {
+    label: 'Produtividade & SMED',
+    shortLabel: 'Produtividade',
+    darkClass: 'bg-blue-500/20 text-blue-300 border-blue-500/35',
+    lightClass: 'bg-blue-50 text-blue-700 border-blue-200',
+    barColor: '#3b82f6'
+  },
+  qualidade: {
+    label: 'Qualidade & Zero Defeito',
+    shortLabel: 'Qualidade',
+    darkClass: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/35',
+    lightClass: 'bg-cyan-50 text-cyan-700 border-cyan-200',
+    barColor: '#06b6d4'
+  },
+  segurança: {
+    label: 'Segurança & NR',
+    shortLabel: 'Segurança',
+    darkClass: 'bg-rose-500/20 text-rose-300 border-rose-500/35',
+    lightClass: 'bg-rose-50 text-rose-700 border-rose-200',
+    barColor: '#f43f5e'
+  },
+  ergonomia: {
+    label: 'Ergonomia & Bem-estar',
+    shortLabel: 'Ergonomia',
+    darkClass: 'bg-purple-500/20 text-purple-300 border-purple-500/35',
+    lightClass: 'bg-purple-50 text-purple-700 border-purple-200',
+    barColor: '#a855f7'
+  },
+  custo: {
+    label: 'Redução de Custo & Insumos',
+    shortLabel: 'Custo',
+    darkClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35',
+    lightClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    barColor: '#10b981'
+  },
+  automação: {
+    label: 'Automação & Digitalização',
+    shortLabel: 'Automação',
+    darkClass: 'bg-amber-500/20 text-amber-300 border-amber-500/35',
+    lightClass: 'bg-amber-50 text-amber-700 border-amber-200',
+    barColor: '#f59e0b'
+  }
+};
+
+export function formatCurrencyBRL(value: number, compact = false): string {
+  const safeVal = Number.isFinite(value) ? value : 0;
+  if (compact && Math.abs(safeVal) >= 1000) {
+    return `R$ ${(safeVal / 1000).toLocaleString('pt-BR', {
+      minimumFractionDigits: safeVal % 1000 === 0 ? 0 : 1,
+      maximumFractionDigits: 1
+    })}k`;
+  }
+  return new Intl.NumberFormat('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+    maximumFractionDigits: 0
+  }).format(safeVal);
+}
+
+export function formatNowBR(): string {
+  const now = new Date();
+  const dd = String(now.getDate()).padStart(2, '0');
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const yyyy = now.getFullYear();
+  const hh = String(now.getHours()).padStart(2, '0');
+  const min = String(now.getMinutes()).padStart(2, '0');
+  return `${dd}/${mm}/${yyyy} ${hh}:${min}`;
+}
+
+export function resolveWorkflowStatus(
+  project: Pick<KaizenProject, 'workflowStatus' | 'stage'>
+): KaizenWorkflowStatus {
+  if (project.workflowStatus && WORKFLOW_STATUS_META[project.workflowStatus]) {
+    return project.workflowStatus;
+  }
+  switch (project.stage) {
+    case 'standardized':
+      return 'concluida';
+    case 'implementation':
+      return 'em_execucao';
+    case 'analysis':
+      return 'aguardando_aprovacao';
+    case 'ideation':
+    default:
+      return 'em_triagem';
+  }
+}
+
+export function mapWorkflowStatusToStage(status: KaizenWorkflowStatus): KaizenStage {
+  switch (status) {
+    case 'nova':
+    case 'em_triagem':
+    case 'revisao_solicitada':
+      return 'ideation';
+    case 'aguardando_aprovacao':
+    case 'arquivada':
+      return 'analysis';
+    case 'aprovada_execucao':
+    case 'em_execucao':
+      return 'implementation';
+    case 'concluida':
+      return 'standardized';
+  }
+}
+
+export function isKaizenCompleted(
+  project?: Pick<KaizenProject, 'stage' | 'workflowStatus'> | null
+): boolean {
+  if (!project) return false;
+  const wf = resolveWorkflowStatus(project);
+  if (wf === 'arquivada') return false;
+  return project.stage === 'standardized' || wf === 'concluida';
+}
+
+export function getEffectiveProgress(project: KaizenProject): number {
+  const wf = resolveWorkflowStatus(project);
+  if (wf === 'concluida' || project.stage === 'standardized') return 100;
+  if (wf === 'arquivada') return 0;
+
+  if (typeof project.progressPercent === 'number' && Number.isFinite(project.progressPercent)) {
+    return Math.max(0, Math.min(100, Math.round(project.progressPercent)));
+  }
+
+  const actions = Array.isArray(project.a3?.actionPlan) ? project.a3.actionPlan : [];
+  if ((wf === 'em_execucao' || wf === 'aprovada_execucao') && actions.length > 0) {
+    const done = actions.filter(a => a.status === 'done').length;
+    const doing = actions.filter(a => a.status === 'doing').length;
+    return Math.min(95, Math.max(20, Math.round(((done + doing * 0.5) / actions.length) * 100)));
+  }
+
+  switch (wf) {
+    case 'em_execucao':
+      return 55;
+    case 'aprovada_execucao':
+      return 25;
+    case 'aguardando_aprovacao':
+      return 15;
+    case 'em_triagem':
+    case 'nova':
+    case 'revisao_solicitada':
+    default:
+      return 5;
+  }
+}
+
+export function getEffectiveRealizedSavings(project: KaizenProject): number {
+  if (
+    typeof project.realizedSavingsAnnual === 'number' &&
+    Number.isFinite(project.realizedSavingsAnnual)
+  ) {
+    return project.realizedSavingsAnnual;
+  }
+  if (isKaizenCompleted(project)) {
+    return project.a3?.savingsAnnual || project.estimatedSavingsAnnual || 0;
+  }
+  return 0;
+}
+
+export function getImpactScore(project: KaizenProject): number {
+  if (typeof project.impactScore === 'number' && Number.isFinite(project.impactScore)) {
+    return Math.max(1, Math.min(5, Math.round(project.impactScore)));
+  }
+  if (project.level === 'advanced' || (project.estimatedSavingsAnnual || 0) >= 100000) return 5;
+  if (project.level === 'major' || (project.estimatedSavingsAnnual || 0) >= 35000) return 4;
+  if (project.level === 'standard') return 4;
+  return 3;
+}
+
+export function getEffortScore(project: KaizenProject): number {
+  if (typeof project.effortScore === 'number' && Number.isFinite(project.effortScore)) {
+    return Math.max(1, Math.min(5, Math.round(project.effortScore)));
+  }
+  switch (project.level) {
+    case 'quick':
+      return 1;
+    case 'standard':
+      return 2;
+    case 'major':
+      return 4;
+    case 'advanced':
+      return 5;
+    default:
+      return 2;
+  }
+}
 
 export function normalizeSectorText(text: string): string {
   return (text || '')
@@ -60,8 +354,18 @@ export function kaizenBelongsToSector(
   return false;
 }
 
+export function isKaizenAuthoredByUser(project: KaizenProject, user?: User | null): boolean {
+  if (!project || !user) return false;
+  if (project.authorId && project.authorId === user.id) return true;
+  const userNorm = normalizeSectorText(user.name || '');
+  if (!userNorm) return false;
+  const authorNorm = normalizeSectorText(project.authorName || '');
+  const leaderNorm = normalizeSectorText(project.leaderName || '');
+  return authorNorm === userNorm || leaderNorm === userNorm;
+}
+
 /**
- * Filtra os projetos de GESTÃO INTERNA que o usuário logado tem permissão de visualizar/editar.
+ * Filtra os projetos de GESTÃO DE ÁREA que o usuário logado tem permissão de gerenciar.
  * Admin da planta vê todos; Gestor de Área vê estritamente os setores vinculados ao seu perfil.
  */
 export function filterKaizensForUser(
@@ -82,7 +386,19 @@ export function filterKaizensForUser(
 }
 
 /**
- * Determina se o usuário pode editar/excluir/publicar um projeto Kaizen específico.
+ * Retorna todas as ideias submetidas pelo próprio usuário logado (independentemente do setor destino),
+ * permitindo acompanhar feedbacks personalizados do gestor e reenviar ajustes solicitados.
+ */
+export function getMySubmittedKaizens(
+  projects: KaizenProject[],
+  user?: User | null
+): KaizenProject[] {
+  if (!Array.isArray(projects) || !user) return [];
+  return projects.filter(p => isKaizenAuthoredByUser(p, user));
+}
+
+/**
+ * Determina se o usuário pode gerenciar (triar, aprovar, executar, editar A3, publicar) um projeto Kaizen.
  */
 export function canEditKaizen(
   project: KaizenProject,
@@ -98,19 +414,21 @@ export function canEditKaizen(
 
 /**
  * REGRA DE OURO DO FEED INOVA:
- * Somente projetos efetivamente concluídos e implementados (`stage === 'standardized'`) podem subir para o Feed!
+ * Somente projetos efetivamente concluídos e implementados podem subir para o Feed!
  */
-export function canPublishToFeed(project?: Pick<KaizenProject, 'stage'> | null): boolean {
-  return Boolean(project && project.stage === 'standardized');
+export function canPublishToFeed(
+  project?: Pick<KaizenProject, 'stage' | 'workflowStatus'> | null
+): boolean {
+  return isKaizenCompleted(project);
 }
 
 /**
  * Retorna exclusivamente os projetos públicos do Feed Inova da Fábrica.
- * Aplica trava dupla: precisa estar em `standardized` E marcado com `isPublishedToFeed === true`.
+ * Aplica trava dupla: precisa estar concluído/padronizado E marcado com `isPublishedToFeed === true`.
  */
 export function getPublishedFeedProjects(projects: KaizenProject[]): KaizenProject[] {
   if (!Array.isArray(projects)) return [];
-  return projects.filter(p => Boolean(p && p.stage === 'standardized' && p.isPublishedToFeed === true));
+  return projects.filter(p => Boolean(p && isKaizenCompleted(p) && p.isPublishedToFeed === true));
 }
 
 export function getKaizenLikesCount(project: Pick<KaizenProject, 'likes'>): number {
@@ -183,13 +501,21 @@ export function computeContributorBadges(stats: {
 
 /**
  * Constrói o Ranking Público Inova da Fábrica considerando EXCLUSIVAMENTE
- * projetos concluídos e implementados (`stage === 'standardized'`).
- * Evita "efeito vaidade" (não pontua ideias que não foram executadas).
+ * projetos concluídos e implementados para XP Inova (evita efeito vaidade),
+ * mas contabilizando também o volume total de ideias submetidas (`submittedCount`).
  */
 export function buildInovaLeaderboard(projects: KaizenProject[]): ContributorRanking[] {
-  const completedProjects = (Array.isArray(projects) ? projects : []).filter(
-    p => p && p.stage === 'standardized'
-  );
+  const safeAll = Array.isArray(projects) ? projects.filter(Boolean) : [];
+  const completedProjects = safeAll.filter(p => isKaizenCompleted(p));
+
+  const submittedMap = new Map<string, number>();
+  for (const p of safeAll) {
+    if (resolveWorkflowStatus(p) === 'arquivada') continue;
+    const primaryAuthor = (p.authorName || p.leaderName || '').trim();
+    if (primaryAuthor) {
+      submittedMap.set(primaryAuthor, (submittedMap.get(primaryAuthor) || 0) + 1);
+    }
+  }
 
   const map = new Map<
     string,
@@ -213,6 +539,7 @@ export function buildInovaLeaderboard(projects: KaizenProject[]): ContributorRan
     const levelPts = INOVA_LEVEL_POINTS[p.level] || 20;
     const likesCount = p.isPublishedToFeed ? getKaizenLikesCount(p) : 0;
     const replicationsCount = p.isPublishedToFeed ? p.replicationCount || 0 : 0;
+    const effectiveSaving = getEffectiveRealizedSavings(p) || p.estimatedSavingsAnnual || 0;
 
     // 1. Líder do Kaizen concluído
     if (p.leaderName && p.leaderName.trim()) {
@@ -241,7 +568,7 @@ export function buildInovaLeaderboard(projects: KaizenProject[]): ContributorRan
         INOVA_LEADERSHIP_BONUS +
         likesCount * INOVA_LIKE_POINTS +
         replicationsCount * INOVA_YOKOTEN_POINTS;
-      current.totalSavingsGenerated += p.estimatedSavingsAnnual || 0;
+      current.totalSavingsGenerated += effectiveSaving;
       current.totalHoursSaved += p.hoursSavedMonthly || 0;
       current.completedProjects.push(p);
 
@@ -279,7 +606,7 @@ export function buildInovaLeaderboard(projects: KaizenProject[]): ContributorRan
         Math.round(levelPts * 0.5) +
         Math.round(likesCount * INOVA_LIKE_POINTS * 0.5) +
         Math.round(replicationsCount * INOVA_YOKOTEN_POINTS * 0.5);
-      current.totalSavingsGenerated += Math.round((p.estimatedSavingsAnnual || 0) * 0.5);
+      current.totalSavingsGenerated += Math.round(effectiveSaving * 0.5);
       current.totalHoursSaved += Math.round((p.hoursSavedMonthly || 0) * 0.5);
       current.completedProjects.push(p);
 
@@ -290,6 +617,7 @@ export function buildInovaLeaderboard(projects: KaizenProject[]): ContributorRan
   return Array.from(map.values())
     .map(entry => {
       const totalKaizens = entry.ledCount + entry.participatedCount;
+      const submittedCount = Math.max(entry.ledCount, submittedMap.get(entry.name) || 0);
       const badges = computeContributorBadges({
         totalCompleted: totalKaizens,
         likesReceived: entry.likesReceived,
@@ -299,6 +627,7 @@ export function buildInovaLeaderboard(projects: KaizenProject[]): ContributorRan
 
       return {
         ...entry,
+        submittedCount,
         totalKaizens,
         badges
       };
@@ -316,8 +645,8 @@ export function buildInovaLeaderboard(projects: KaizenProject[]): ContributorRan
 export function buildCompletedSectorLeaderboard(
   projects: KaizenProject[]
 ): SectorCompletedRanking[] {
-  const completedProjects = (Array.isArray(projects) ? projects : []).filter(
-    p => p && p.stage === 'standardized'
+  const completedProjects = (Array.isArray(projects) ? projects : []).filter(p =>
+    isKaizenCompleted(p)
   );
 
   const map = new Map<string, SectorCompletedRanking>();
@@ -340,7 +669,7 @@ export function buildCompletedSectorLeaderboard(
       current.totalLikes += getKaizenLikesCount(p);
       current.totalReplications += p.replicationCount || 0;
     }
-    current.totalSavings += p.estimatedSavingsAnnual || 0;
+    current.totalSavings += getEffectiveRealizedSavings(p) || p.estimatedSavingsAnnual || 0;
     current.totalHoursSaved += p.hoursSavedMonthly || 0;
 
     map.set(sectorName, current);

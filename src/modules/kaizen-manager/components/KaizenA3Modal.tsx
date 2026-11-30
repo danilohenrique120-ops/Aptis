@@ -148,6 +148,7 @@ export function KaizenA3Modal({
       .map(m => m.trim())
       .filter(Boolean);
 
+    const savingsVal = Number(savingsAnnual) || 0;
     const updatedProject: KaizenProject = {
       ...project,
       title,
@@ -156,8 +157,15 @@ export function KaizenA3Modal({
       area,
       leaderName,
       teamMembers: team,
-      estimatedSavingsAnnual: Number(savingsAnnual) || 0,
+      problem: problemStatement,
+      solution: targetCondition,
+      estimatedSavingsAnnual: savingsVal,
+      realizedSavingsAnnual:
+        project.stage === 'standardized' || project.workflowStatus === 'concluida'
+          ? savingsVal
+          : project.realizedSavingsAnnual,
       hoursSavedMonthly: Number(hoursSavedMonthly) || 0,
+      updatedAt: new Date().toISOString().split('T')[0],
       a3: updatedA3
     };
 

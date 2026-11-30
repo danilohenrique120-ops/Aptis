@@ -45,7 +45,7 @@ export function KaizenInovaRankingPanel({
 }: KaizenInovaRankingPanelProps) {
   const [searchTerm, setSearchTerm] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | 'leaders' | 'participants'>('all');
-  const [sortBy, setSortBy] = useState<'inova_score' | 'completed' | 'likes' | 'savings'>('inova_score');
+  const [sortBy, setSortBy] = useState<'inova_score' | 'completed' | 'submitted' | 'likes' | 'savings'>('inova_score');
   const [selectedPersonName, setSelectedPersonName] = useState<string | null>(null);
 
   // Ranking global estritamente baseado em projetos CONCLUÍDOS & IMPLEMENTADOS
@@ -71,6 +71,10 @@ export function KaizenInovaRankingPanel({
       if (sortBy === 'completed') {
         if (b.totalKaizens !== a.totalKaizens) return b.totalKaizens - a.totalKaizens;
         return b.likesReceived - a.likesReceived;
+      }
+      if (sortBy === 'submitted') {
+        if (b.submittedCount !== a.submittedCount) return b.submittedCount - a.submittedCount;
+        return b.totalKaizens - a.totalKaizens;
       }
       if (sortBy === 'likes') {
         if (b.likesReceived !== a.likesReceived) return b.likesReceived - a.likesReceived;
@@ -333,7 +337,9 @@ export function KaizenInovaRankingPanel({
             <select
               value={sortBy}
               onChange={e =>
-                setSortBy(e.target.value as 'inova_score' | 'completed' | 'likes' | 'savings')
+                setSortBy(
+                  e.target.value as 'inova_score' | 'completed' | 'submitted' | 'likes' | 'savings'
+                )
               }
               className={`px-3 py-2 rounded-xl text-xs font-bold cursor-pointer focus:outline-none ${
                 tintedGlass
@@ -343,6 +349,7 @@ export function KaizenInovaRankingPanel({
             >
               <option value="inova_score">🏆 Ordenar por Score Inova (XP)</option>
               <option value="completed">✅ Mais Projetos Finalizados</option>
+              <option value="submitted">💡 Mais Ideias Submetidas</option>
               <option value="likes">❤️ Mais Curtidos no Feed</option>
               <option value="savings">💰 Maior Economia Gerada</option>
             </select>
@@ -445,7 +452,7 @@ export function KaizenInovaRankingPanel({
                           {c.totalKaizens}
                         </span>
                         <span className="block text-[10px] text-slate-400 mt-0.5">
-                          {c.ledCount}L / {c.participatedCount}T
+                          {c.ledCount}L / {c.participatedCount}T • {c.submittedCount} subm.
                         </span>
                       </td>
 
