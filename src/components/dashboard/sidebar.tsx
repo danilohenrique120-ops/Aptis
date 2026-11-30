@@ -102,6 +102,7 @@ export function DashboardSidebar() {
   };
 
   return (
+    <>
     <aside
       data-collapsed={isCollapsed ? 'true' : 'false'}
       className={`${
@@ -489,13 +490,14 @@ export function DashboardSidebar() {
           )}
         </Link>
       </div>
-
-      {/* Modal Central de Áreas e Setores da Planta */}
-      <PlantSectorsManagerModal
-        isOpen={isSectorsModalOpen}
-        onClose={() => setIsSectorsModalOpen(false)}
-        tenantName={currentTenant.name}
-      />
     </aside>
+
+    {/* Modal Central de Áreas e Setores da Planta (fora do aside com backdrop-filter) */}
+    <PlantSectorsManagerModal
+      isOpen={isSectorsModalOpen}
+      onClose={() => setIsSectorsModalOpen(false)}
+      tenantName={currentTenant.name}
+    />
+    </>
   );
 }

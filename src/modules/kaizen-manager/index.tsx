@@ -919,7 +919,7 @@ export default function KaizenManagerModule() {
           2. TRILHO MENISCUS LIQUID BEAD & CÁPSULA SETORIAL COM ISOLAMENTO
          ===================================================================== */}
       <div className="flex flex-col 2xl:flex-row 2xl:items-center justify-between gap-3">
-        <div className="relative inline-flex self-start max-w-full overflow-x-auto pb-1 2xl:pb-0">
+        <div className="relative inline-flex self-start max-w-full">
           <div
             className="absolute -inset-2 rounded-full blur-2xl opacity-45 pointer-events-none transition-all duration-500"
             style={{
@@ -927,7 +927,7 @@ export default function KaizenManagerModule() {
             }}
           />
 
-          <div className="aptis-meniscus-track rounded-full p-1.5 inline-flex items-center gap-1 relative z-10">
+          <div className="aptis-meniscus-track rounded-3xl sm:rounded-full p-1.5 inline-flex flex-wrap items-center gap-1 relative z-10">
             {kaizenTabs.map(tab => {
               const Icon = tab.icon;
               const isSelected = activeTab === tab.id;

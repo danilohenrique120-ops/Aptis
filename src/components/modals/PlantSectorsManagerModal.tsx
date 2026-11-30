@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import { usePlantSectors } from '@/hooks/use-plant-sectors';
 import { useAreaManagers } from '@/hooks/use-area-managers';
 import { useTenant } from '@/context/tenant-context';
@@ -101,7 +102,7 @@ export function PlantSectorsManagerModal({
   const [mgrSectorIds, setMgrSectorIds] = useState<string[]>([]);
   const [mgrError, setMgrError] = useState('');
 
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === 'undefined') return null;
 
   const resetManagerForm = () => {
     setEditingManagerId(null);
@@ -274,8 +275,8 @@ export function PlantSectorsManagerModal({
     setTimeout(() => setSuccessMessage(''), 4000);
   };
 
-  return (
-    <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto">
+  return createPortal(
+    <div className="fixed inset-0 z-[100] bg-slate-950/75 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto">
       <div className={`rounded-3xl shadow-2xl max-w-2xl w-full relative animate-in fade-in zoom-in-95 duration-200 overflow-hidden my-8 ${
         tintedGlass
           ? 'aptis-glass-modal text-white'
@@ -992,60 +993,60 @@ export function PlantSectorsManagerModal({
             </form>
           )}
         </div>
+      </div>
 
-        {/* Modal de Confirmação de Exclusão de Setor */}
-        {sectorToDelete && (
-          <div className="fixed inset-0 z-60 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className={`rounded-2xl max-w-md w-full p-6 border shadow-2xl animate-in fade-in zoom-in-95 ${
-              tintedGlass
-                ? 'aptis-glass-modal border-rose-500/30 text-white'
-                : 'bg-white border-rose-200 text-slate-900'
+      {/* Modal de Confirmação de Exclusão de Setor */}
+      {sectorToDelete && (
+        <div className="fixed inset-0 z-[110] bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className={`rounded-2xl max-w-md w-full p-6 border shadow-2xl animate-in fade-in zoom-in-95 ${
+            tintedGlass
+              ? 'aptis-glass-modal border-rose-500/30 text-white'
+              : 'bg-white border-rose-200 text-slate-900'
+          }`}>
+            <div className={`w-12 h-12 rounded-2xl flex items-center justify-center mb-4 ${
+              tintedGlass ? 'bg-rose-500/20 text-rose-400' : 'bg-rose-100 text-rose-600'
             }`}>
-              <div className={`w-12 h-12 rounded-2xl flex items-center justify-center mb-4 ${
-                tintedGlass ? 'bg-rose-500/20 text-rose-400' : 'bg-rose-100 text-rose-600'
-              }`}>
-                <AlertTriangle className="w-6 h-6" />
-              </div>
+              <AlertTriangle className="w-6 h-6" />
+            </div>
 
-              <h3 className={`text-base font-bold ${tintedGlass ? 'text-white' : 'text-slate-900'}`}>
-                Excluir o setor &quot;{sectorToDelete.name}&quot;?
-              </h3>
+            <h3 className={`text-base font-bold ${tintedGlass ? 'text-white' : 'text-slate-900'}`}>
+              Excluir o setor &quot;{sectorToDelete.name}&quot;?
+            </h3>
 
-              <p className={`text-xs mt-2 leading-relaxed ${tintedGlass ? 'text-slate-300' : 'text-slate-600'}`}>
-                Ao excluir este setor, ele será removido das opções de seleção em <strong>todas as ferramentas</strong> (Matriz de Habilidades, Kaizen, HERCA, Treinamentos e Rotina).
-              </p>
+            <p className={`text-xs mt-2 leading-relaxed ${tintedGlass ? 'text-slate-300' : 'text-slate-600'}`}>
+              Ao excluir este setor, ele será removido das opções de seleção em <strong>todas as ferramentas</strong> (Matriz de Habilidades, Kaizen, HERCA, Treinamentos e Rotina).
+            </p>
 
-              <div className={`mt-4 p-3 border rounded-xl text-xs ${
-                tintedGlass
-                  ? 'bg-amber-500/15 border-amber-500/30 text-amber-200'
-                  : 'bg-amber-50 border-amber-200 text-amber-800'
-              }`}>
-                ⚠️ Registros já existentes (como tarefas passadas ou investigações arquivadas) permanecerão no histórico, mas novos registros não poderão usar esta área.
-              </div>
+            <div className={`mt-4 p-3 border rounded-xl text-xs ${
+              tintedGlass
+                ? 'bg-amber-500/15 border-amber-500/30 text-amber-200'
+                : 'bg-amber-50 border-amber-200 text-amber-800'
+            }`}>
+              ⚠️ Registros já existentes (como tarefas passadas ou investigações arquivadas) permanecerão no histórico, mas novos registros não poderão usar esta área.
+            </div>
 
-              <div className="flex items-center justify-end gap-2 mt-6">
-                <button
-                  type="button"
-                  onClick={() => setSectorToDelete(null)}
-                  className={`px-4 py-2 text-xs font-semibold rounded-xl transition cursor-pointer ${
-                    tintedGlass ? 'text-slate-300 hover:bg-white/10' : 'text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  onClick={handleConfirmDelete}
-                  className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl transition shadow-md shadow-rose-600/20 cursor-pointer"
-                >
-                  Sim, Excluir Setor
-                </button>
-              </div>
+            <div className="flex items-center justify-end gap-2 mt-6">
+              <button
+                type="button"
+                onClick={() => setSectorToDelete(null)}
+                className={`px-4 py-2 text-xs font-semibold rounded-xl transition cursor-pointer ${
+                  tintedGlass ? 'text-slate-300 hover:bg-white/10' : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDelete}
+                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl transition shadow-md shadow-rose-600/20 cursor-pointer"
+              >
+                Sim, Excluir Setor
+              </button>
             </div>
           </div>
-        )}
-
-      </div>
-    </div>
+        </div>
+      )}
+    </div>,
+    document.body
   );
 }
