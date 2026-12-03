@@ -4,12 +4,18 @@ export type TrainingValidityStatus = 'valid' | 'expiring' | 'expired' | 'missing
 
 export type DocumentFileType = 'pdf' | 'docx' | 'doc' | 'txt' | 'image';
 
-export type DocumentCategory = 
+export type DocumentCategory =
   | 'certificate'        // Certificado de Conclusão de Treinamento
   | 'procedure_pop'      // Documento oficial do Procedimento Operacional Padrão
   | 'norm_reference'     // Norma Técnica / Regulamentadora de Referência
   | 'attendance_sheet'   // Lista de Presença com assinaturas
   | 'medical_aso';       // ASO / Atestado de Saúde Ocupacional
+
+export interface DocumentIndexedSection {
+  pageNumber?: number;
+  topicTitle: string; // Ex: "2. ETAPAS CRÍTICAS" ou "Seção Geral"
+  text: string;
+}
 
 export interface DocumentAttachment {
   id: string;
@@ -18,9 +24,14 @@ export interface DocumentAttachment {
   fileSize: string;
   uploadDate: string;
   category: DocumentCategory;
-  content: string; // Texto extraído e indexado para o mecanismo de Deep Search
+  content: string; // Texto integral extraído e indexado para o mecanismo de Deep Search
   associatedId?: string; // ID do registro de treinamento ou POP
   associatedName?: string; // Nome do colaborador ou do procedimento
+  popCode?: string; // Código do POP/Norma (ex: POP-025, POP.PRB.010, NR-10)
+  sector?: string; // Área / Setor fabril vinculado
+  pageCount?: number; // Total de páginas extraídas (PDF)
+  sections?: DocumentIndexedSection[]; // Índice estruturado por página e tópico do POP
+  fileDataUrl?: string; // Arquivo original codificado para download/visualização real
 }
 
 export interface TrainingRecord {
@@ -49,9 +60,16 @@ export interface RoleRequirement {
   requiredPOPs: string[];
 }
 
+export interface SearchMatchDetail {
+  pageNumber?: number;
+  topicTitle: string;
+  snippet: string;
+}
+
 export interface SearchMatchResult {
   document: DocumentAttachment;
   snippet: string;
   matchCount: number;
+  matchedDetails?: SearchMatchDetail[];
   trainingRecord?: TrainingRecord;
 }

@@ -16,6 +16,7 @@ import {
   Wrench,
   Briefcase,
   Flame,
+  Bot,
   LucideProps
 } from 'lucide-react';
 
@@ -25,6 +26,8 @@ interface ToolIconProps extends LucideProps {
 
 export function ToolIcon({ name, ...props }: ToolIconProps) {
   switch (name) {
+    case 'Bot':
+      return <Bot {...props} />;
     case 'Flame':
       return <Flame {...props} />;
     case 'BrainCircuit':

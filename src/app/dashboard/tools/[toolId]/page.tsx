@@ -13,6 +13,7 @@ import TwttpHercaModule from '@/modules/twttp-herca';
 import ServiceProModule from '@/modules/service-pro';
 import AdvisoryModule from '@/modules/advisory';
 import PerformanceProModule from '@/modules/performance-pro';
+import AptisAssistModule from '@/modules/aptis-assist';
 
 export const dynamic = 'force-dynamic';
 
@@ -43,6 +44,8 @@ export default async function ToolPage({
         return <SkillsMatrixModule />;
       case 'training-matrix':
         return <TrainingMatrixModule />;
+      case 'aptis-assist':
+        return <AptisAssistModule />;
       case 'kaizen-manager':
         return <KaizenManagerModule />;
       case 'one-on-one':

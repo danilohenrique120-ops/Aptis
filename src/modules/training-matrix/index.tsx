@@ -83,7 +83,7 @@ function buildSyncedTrainingRecord(
   };
 }
 
-const INITIAL_DOCUMENTS: DocumentAttachment[] = [
+export const INITIAL_DOCUMENTS: DocumentAttachment[] = [
   {
     id: 'doc-1',
     fileName: 'Certificado_NR10_Carlos_Silveira.pdf',
@@ -91,6 +91,8 @@ const INITIAL_DOCUMENTS: DocumentAttachment[] = [
     fileSize: '1.2 MB',
     uploadDate: '2025-04-10',
     category: 'certificate',
+    popCode: 'NR-10',
+    sector: 'Usinagem CNC & Precisão',
     associatedName: 'Carlos Silveira (NR-10)',
     content: `CERTIFICADO DE CAPACITAÇÃO PROFISSIONAL - NR-10
 Certificamos que CARLOS SILVEIRA concluiu com aproveitamento o treinamento de SEGURANÇA EM INSTALAÇÕES E SERVIÇOS EM ELETRICIDADE (NR-10 BÁSICO), com carga horária de 40 horas.
@@ -110,6 +112,8 @@ Data de Realização: 10/04/2025. Validade legal: 24 meses.`
     fileSize: '850 KB',
     uploadDate: '2025-06-01',
     category: 'procedure_pop',
+    popCode: 'POP-001',
+    sector: 'Usinagem CNC & Precisão',
     associatedName: 'POP-001 Usinagem CNC',
     content: `PROCEDIMENTO OPERACIONAL PADRÃO - POP-001 (Rev. 02)
 TÍTULO: SETUP, TROCA DE CASTANHAS E CALIBRAÇÃO DE FERRAMENTAL EM TORNO CNC
@@ -147,6 +151,8 @@ Validade do certificado: 2 anos.`
     fileSize: '620 KB',
     uploadDate: '2025-05-15',
     category: 'procedure_pop',
+    popCode: 'POP-025',
+    sector: 'Geral',
     associatedName: 'POP-025 Geral / Manutenção',
     content: `PROCEDIMENTO OPERACIONAL PADRÃO - POP-025 (Rev. 03)
 TÍTULO: CONTROLE DE ENERGIAS PERIGOSAS - SISTEMA LOTO (LOCKOUT / TAGOUT)
@@ -317,7 +323,6 @@ export default function TrainingMatrixModule() {
   ];
   const [trainings, setTrainings] = useTenantStorage<TrainingRecord[]>('training-matrix', 'trainings', INITIAL_TRAININGS);
   const [documents, setDocuments] = useTenantStorage<DocumentAttachment[]>('training-matrix', 'documents', INITIAL_DOCUMENTS);
-  const [isLoaded, setIsLoaded] = useState(true);
 
   // View tabs
   const [activeTab, setActiveTab] = useState<'list' | 'matrix'>('list');
@@ -375,12 +380,12 @@ export default function TrainingMatrixModule() {
     return () => window.removeEventListener('aptis-glass-mode-change', syncGlassMode);
   }, []);
 
-  const handleImportTrainingExcel = (rows: Record<string, any>[]) => {
+  const handleImportTrainingExcel = (rows: Record<string, string | number | undefined>[]) => {
     const newRecords: TrainingRecord[] = rows.map((row, idx) => {
-      const code = (row.code || 'NR-12').trim().toUpperCase();
-      const rawType = (row.type || '').trim().toUpperCase();
+      const code = String(row.code || 'NR-12').trim().toUpperCase();
+      const rawType = String(row.type || '').trim().toUpperCase();
       const type: TrainingType = rawType.includes('POP') ? 'POP' : 'NR';
-      const completedDate = (row.completedDate || new Date().toISOString().split('T')[0]).trim();
+      const completedDate = String(row.completedDate || new Date().toISOString().split('T')[0]).trim();
       const validityMonths = Number(row.validityMonths) || 24;
 
       let expiryDate = '';
@@ -397,15 +402,15 @@ export default function TrainingMatrixModule() {
         tenantId: currentTenant.id,
         type,
         code,
-        employeeName: (row.employeeName || 'Colaborador').trim(),
-        employeeRole: (row.employeeRole || 'Operador').trim(),
-        department: (row.department || 'Usinagem CNC').trim(),
+        employeeName: String(row.employeeName || 'Colaborador').trim(),
+        employeeRole: String(row.employeeRole || 'Operador').trim(),
+        department: String(row.department || 'Usinagem CNC').trim(),
         courseName: `${code} - Capacitação Operacional`,
         completedDate,
         expiryDate,
         certificateCode: `CERT-${code}-${Date.now().toString().slice(-4)}`,
         validityMonths,
-        instructorOrEntity: (row.instructorOrEntity || 'Treinamento e Capacitação Técnica').trim(),
+        instructorOrEntity: String(row.instructorOrEntity || 'Treinamento e Capacitação Técnica').trim(),
         attachments: []
       };
     });
@@ -503,6 +508,10 @@ export default function TrainingMatrixModule() {
 
   const handleAddDocument = (newDoc: DocumentAttachment) => {
     setDocuments(prev => [newDoc, ...prev]);
+  };
+
+  const handleAddDocuments = (newDocs: DocumentAttachment[]) => {
+    setDocuments(prev => [...newDocs, ...prev]);
   };
 
   const handleDeleteDocument = (docId: string) => {
@@ -1025,7 +1034,7 @@ export default function TrainingMatrixModule() {
                 </span>
                 <select
                   value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value as any)}
+                  onChange={(e) => setStatusFilter(e.target.value as 'all' | TrainingValidityStatus)}
                   className={`text-xs font-bold bg-transparent focus:outline-none cursor-pointer ${
                     tintedGlass
                       ? 'text-cyan-300 [&>option]:bg-slate-900 [&>option]:text-white'
@@ -1223,6 +1232,7 @@ export default function TrainingMatrixModule() {
         isOpen={isDeepSearchOpen}
         onClose={() => setIsDeepSearchOpen(false)}
         documents={documents}
+        sectors={safePlantSectors.map(s => s.name)}
         tintedGlass={tintedGlass}
       />
 
@@ -1232,7 +1242,9 @@ export default function TrainingMatrixModule() {
         onClose={() => setIsDocManagerOpen(false)}
         documents={documents}
         onAddDocument={handleAddDocument}
+        onAddDocuments={handleAddDocuments}
         onDeleteDocument={handleDeleteDocument}
+        sectors={safePlantSectors.map(s => s.name)}
         tintedGlass={tintedGlass}
       />
 

@@ -54,18 +54,18 @@ export const TOOLS_REGISTRY: ToolDefinition[] = [
   {
     id: 'training-matrix',
     name: 'Aptis Compliance',
-    shortDescription: 'Normas Regulamentadoras (NRs), POPs com controle de versão, busca profunda em documentos (Deep Search) e bloqueio preventivo de linha.',
-    fullDescription: 'Elimine riscos de interdição pelo Ministério do Trabalho (MTE) e garanta conformidade ISO 9001/45001. Gestão documental multi-formato (PDF, Word, TXT), pesquisa OCR profunda em documentos, matriz 2D de aptidão legal e convocador de turmas de reciclagem.',
+    shortDescription: 'Normas Regulamentadoras (NRs), Biblioteca de POPs em PDF/Word com indexação automática por página e tópico (Deep Search) e bloqueio preventivo.',
+    fullDescription: 'Elimine riscos de interdição pelo Ministério do Trabalho (MTE) e garanta conformidade ISO 9001/45001. Suba todos os POPs da área em PDF, Word (.docx) ou TXT com extração automática de páginas e tópicos para busca profunda instantânea, matriz 2D de aptidão legal e convocador de turmas de reciclagem.',
     category: 'Capacitação & Compliance',
     route: '/dashboard/tools/training-matrix',
     iconName: 'GraduationCap',
     status: 'active',
-    badge: 'Aptidão Legal',
+    badge: 'Aptidão Legal & POPs',
     recommendedPlan: 'pro',
     keyFeatures: [
-      'Deep Search: busca inteligente no conteúdo interno de PDFs e Word',
-      'Gestão de NRs de SST e POPs industriais com versionamento',
-      'Matriz 2D com Bloqueio Operacional Preventivo',
+      'Deep Search real em PDF e Word: localiza POP, página, tópico exato e trecho destacado',
+      'Upload individual ou em lote de todos os POPs, certificados e listas da área',
+      'Matriz 2D de NRs e POPs com Bloqueio Operacional Preventivo',
       'Convocador de turmas de reciclagem e dossiê oficial MTE/ISO'
     ],
     colorTheme: {
@@ -74,6 +74,31 @@ export const TOOLS_REGISTRY: ToolDefinition[] = [
       border: 'border-amber-200',
       hover: 'hover:border-amber-500',
       lightBg: 'bg-amber-50'
+    }
+  },
+  {
+    id: 'aptis-assist',
+    name: 'Aptis Assist',
+    shortDescription: 'Assistente técnico de chão de fábrica: diagnóstico rápido por voz/foto/texto, checklist sem alucinação, escalonamento no WhatsApp e aprendizado contínuo.',
+    fullDescription: 'Reduza paradas de linha no 2º e 3º turnos e proteja seus lotes. Os operadores consultam anomalias na beira da máquina via celular/QR Code usando texto, áudio ou foto, recebem imediatamente o passo a passo homologado com alerta de segurança, escalonam falhas inéditas no WhatsApp do gestor em 1 toque e cada problema resolvido ensina o sistema permanentemente.',
+    category: 'Qualidade & WCM',
+    route: '/dashboard/tools/aptis-assist',
+    iconName: 'Bot',
+    status: 'active',
+    badge: 'Assistente de Turno',
+    recommendedPlan: 'pro',
+    keyFeatures: [
+      'Chat técnico multimodal (voz com transcrição, foto e texto) 100% determinístico e offline',
+      'Escalonamento imediato em 1 toque para WhatsApp e E-mail do gestor do setor',
+      'Ciclo de Aprendizado Contínuo: falhas resolvidas viram novos guias na Base Técnica',
+      'Conversor de POPs (PDF/Word ou Aptis Compliance) em checklists + Terminal Mobile com PIN'
+    ],
+    colorTheme: {
+      bg: 'bg-cyan-600',
+      text: 'text-cyan-600',
+      border: 'border-cyan-200',
+      hover: 'hover:border-cyan-500',
+      lightBg: 'bg-cyan-50'
     }
   },
   {

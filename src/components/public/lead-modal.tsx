@@ -19,6 +19,7 @@ const CORE_PLANT_SUITE_TOOL_IDS = [
   'skills-matrix',
   'manager-tasks',
   'training-matrix',
+  'aptis-assist',
   'kaizen-manager',
   'pdi-manager',
   'one-on-one',
