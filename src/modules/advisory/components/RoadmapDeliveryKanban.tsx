@@ -51,7 +51,7 @@ export const RoadmapDeliveryKanban: React.FC<RoadmapDeliveryKanbanProps> = ({
   // Form states for new deliverable
   const [newTitle, setNewTitle] = useState('');
   const [newPhase, setNewPhase] = useState<ProjectPhase>('implantacao');
-  const [newConsultant, setNewConsultant] = useState('Danilo Henrique');
+  const [newConsultant, setNewConsultant] = useState('Ricardo Almeida');
   const [newClientPeer, setNewClientPeer] = useState('Mariana Esteves');
   const [newDueDate, setNewDueDate] = useState(
     new Date(Date.now() + 15 * 86400000).toISOString().split('T')[0]

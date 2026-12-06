@@ -77,7 +77,8 @@ export default function DashboardHomePage() {
   const lockedTools = allTools.filter(tool => !hasLicense(tool.id));
 
   const tenantId = currentTenant?.id || 'tenant-dhp';
-  const isDemoTenant = tenantId === 'tenant-dhp' || tenantId === 'dhp-enterprise';
+  const isDemoTenant =
+    tenantId === 'tenant-dhp' || tenantId === 'dhp-enterprise' || tenantId === 'tenant-demo';
 
   const [cloudData, setCloudData] = useState<{
     tenantId: string;
@@ -258,7 +259,7 @@ export default function DashboardHomePage() {
       glowColor: 'rgba(59, 130, 246, 0.58)',
       beadGradient: 'linear-gradient(135deg, #60a5fa 0%, #2563eb 100%)',
       textColor: 'text-blue-300',
-      matchIds: ['manager-tasks', 'kaizen-manager', 'service-pro']
+      matchIds: ['manager-tasks', 'aptis-assist', 'kaizen-manager', 'service-pro']
     },
     {
       id: 'leadership',

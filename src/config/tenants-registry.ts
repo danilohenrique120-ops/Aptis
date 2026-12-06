@@ -65,6 +65,36 @@ export const REGISTERED_CLIENTS: RegisteredClientConfig[] = [
     ],
     // Contratou exclusivamente o módulo Aptis Service Pro:
     activeTools: ['service-pro']
+  },
+
+  // --------------------------------------------------------------------------
+  // AMBIENTE DEMO COMERCIAL (Gravação de Vídeos & Apresentações Executivas)
+  // 100% isolado do Admin Master ('tenant-dhp') e de clientes reais,
+  // pré-populado com dados fictícios em todas as ferramentas.
+  // --------------------------------------------------------------------------
+  {
+    tenant: {
+      id: 'tenant-demo',
+      name: 'Horizonte Industrial S.A.',
+      document: '12.840.910/0001-54',
+      plan: 'enterprise',
+      status: 'active',
+      createdAt: '2026-01-15',
+      segment: 'Manufatura & Processos Industriais',
+      employeeCount: 185,
+      contactEmail: 'demo@aptis.com.br'
+    },
+    users: [
+      {
+        id: 'user-demo-admin',
+        tenantId: 'tenant-demo',
+        name: 'Ricardo Almeida',
+        email: 'demo@aptis.com.br',
+        role: 'tenant_admin',
+        department: 'Diretoria de Operações Industriais'
+      }
+    ],
+    activeTools: 'ALL'
   }
 
   // --------------------------------------------------------------------------

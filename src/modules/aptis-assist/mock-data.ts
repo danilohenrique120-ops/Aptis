@@ -1,4 +1,9 @@
-import { AssistChatMessage, AssistConfig, AssistKnowledgeEntry } from './types';
+import {
+  AssistChatMessage,
+  AssistConfig,
+  AssistIncident,
+  AssistKnowledgeEntry
+} from './types';
 
 const BASE_ISO = '2026-09-01T08:00:00.000Z';
 
@@ -389,5 +394,70 @@ export const INITIAL_ASSIST_KNOWLEDGE_BASE: AssistKnowledgeEntry[] = [
     usageCount: 8,
     createdAt: BASE_ISO,
     updatedAt: BASE_ISO
+  }
+];
+
+export const INITIAL_ASSIST_INCIDENTS: AssistIncident[] = [
+  {
+    id: 'CH-2026-0001',
+    reportedText: 'Alarme E-42 de sobrecorrente no inversor da esteira de saída após troca de formato',
+    attachments: [],
+    equipment: 'Máquina de Envase / CIP',
+    sectorId: 'sec-biorreatores',
+    sectorName: 'Fermentação & Biorreatores',
+    operatorName: 'Marcos Vinicius',
+    shift: '2º Turno (14h–22h)',
+    status: 'pending',
+    priority: 'alta',
+    createdAt: '2026-10-14T16:20:00.000Z',
+    updatedAt: '2026-10-14T16:20:00.000Z'
+  },
+  {
+    id: 'CH-2026-0002',
+    reportedText: 'Oscilação de leitura no transdutor óptico de espuma do vaso piloto B04 durante inoculação',
+    attachments: [],
+    equipment: 'Biorreator 100L/500L',
+    sectorId: 'sec-biorreatores',
+    sectorName: 'Fermentação & Biorreatores',
+    operatorName: 'Patrícia Duarte',
+    shift: '3º Turno (22h–06h)',
+    status: 'escalated',
+    priority: 'critica',
+    escalatedManagerName: 'Lucas Bernardes',
+    escalatedWhatsapp: '5511998765432',
+    escalationNote: 'Sensor limpo externamente, porém alarme retorna a cada 10 minutos. Lote em acompanhamento.',
+    escalatedAt: '2026-10-13T23:45:00.000Z',
+    createdAt: '2026-10-13T23:30:00.000Z',
+    updatedAt: '2026-10-13T23:45:00.000Z'
+  },
+  {
+    id: 'CH-2026-0003',
+    reportedText: 'Vibração acústica acima do padrão no cabeçote ao usinar lote de inox 316L acima de 2800 RPM',
+    attachments: [],
+    equipment: 'Torno CNC / Usinagem',
+    sectorId: 'sec-usinagem',
+    sectorName: 'Usinagem CNC & Precisão',
+    operatorName: 'Felipe Alencar',
+    shift: '1º Turno (06h–14h)',
+    status: 'pending',
+    priority: 'media',
+    createdAt: '2026-10-12T10:15:00.000Z',
+    updatedAt: '2026-10-12T10:15:00.000Z'
+  },
+  {
+    id: 'CH-2026-0004',
+    reportedText: 'Queda de pressão pneumática na garra da prensa durante ciclo contínuo',
+    attachments: [],
+    equipment: 'Prensa Hidráulica / Estamparia',
+    sectorId: 'sec-estampagem',
+    sectorName: 'Estamparia & Prensas',
+    operatorName: 'Beatriz Lima',
+    shift: '1º Turno (06h–14h)',
+    status: 'learned',
+    priority: 'alta',
+    learnedKnowledgeId: 'kb-seg-loto',
+    resolvedAt: '2026-10-10T14:10:00.000Z',
+    createdAt: '2026-10-10T11:05:00.000Z',
+    updatedAt: '2026-10-10T14:10:00.000Z'
   }
 ];

@@ -228,7 +228,7 @@ export const INITIAL_KAIZEN_PROJECTS: KaizenProject[] = [
     authorName: 'José Carlos Nascimento',
     leaderName: 'José Carlos Nascimento',
     leaderRole: 'Operador Líder de Turno',
-    teamMembers: ['Lucas Silva', 'Danilo Henrique', 'Aline Ferreira'],
+    teamMembers: ['Lucas Silva', 'Ricardo Almeida', 'Aline Ferreira'],
     problem: 'Tempo médio de setup era de 48 minutos, mantendo o torno parado 3,2 horas por dia com perda direta de OEE.',
     solution: 'Segregar setup externo com carrinho sombra dedicado ao lado da máquina e pré-zeramento em presetter.',
     expectedBenefit: 'Liberar 32h/mês de capacidade de usinagem sem compra de equipamento.',
@@ -317,7 +317,7 @@ export const INITIAL_KAIZEN_PROJECTS: KaizenProject[] = [
         { id: 'act-21', what: 'Filmar e cronometrar o setup atual com gráfico de Espaguete', who: 'Lucas Silva', when: '2026-08-04', status: 'done' },
         { id: 'act-22', what: 'Implantar carrinho sombra com ferramentas dedicadas ao lado do Mazak', who: 'José Carlos Nascimento', when: '2026-08-08', status: 'done' },
         { id: 'act-23', what: 'Pré-carregar programas no pendrive/rede antes do término do lote anterior', who: 'Programação CNC', when: '2026-08-12', status: 'done' },
-        { id: 'act-24', what: 'Auditar 5 trocas cronometradas com o turno da noite', who: 'Danilo Henrique', when: '2026-08-15', status: 'done' }
+        { id: 'act-24', what: 'Auditar 5 trocas cronometradas com o turno da noite', who: 'Ricardo Almeida', when: '2026-08-15', status: 'done' }
       ],
       verificationResults: 'Tempo médio de setup caiu para 21min e 40s (redução de 55%). Ganho de 1,8h a mais de usinagem por dia.',
       savingsAnnual: 71400,

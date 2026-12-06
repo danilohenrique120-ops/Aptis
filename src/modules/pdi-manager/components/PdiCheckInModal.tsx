@@ -29,7 +29,7 @@ export function PdiCheckInModal({
   existingCheckIn
 }: PdiCheckInModalProps) {
   const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
-  const [reviewerName, setReviewerName] = useState('Danilo Henrique (Gestor)');
+  const [reviewerName, setReviewerName] = useState('Ricardo Almeida (Gestor)');
   const [evolutionPercent, setEvolutionPercent] = useState(pdi.progressPercent);
   const [summary, setSummary] = useState('');
   const [strengthsNoticed, setStrengthsNoticed] = useState('');
@@ -52,7 +52,7 @@ export function PdiCheckInModal({
       setNextCheckInDate(existingCheckIn.nextCheckInDate || new Date().toISOString().split('T')[0]);
     } else {
       setDate(new Date().toISOString().split('T')[0]);
-      setReviewerName('Danilo Henrique (Gestor)');
+      setReviewerName('Ricardo Almeida (Gestor)');
       setEvolutionPercent(pdi.progressPercent);
       setSummary('');
       setStrengthsNoticed('');

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { ProductRecipe, Batch, Preventative } from '../types';
+import { ProductRecipe, Batch, Preventative, DeviationLog } from '../types';
 import { calculateProductionTimeline } from '../utils/timeline';
 
 export const INITIAL_RECIPES: ProductRecipe[] = [
@@ -140,5 +140,88 @@ export function getInitialBatches(): Batch[] {
     steps: steps2
   });
 
+  // Batch 3: MILHO - POWER DRY starting June 5, 2026
+  const batch3Id = 'batch-3';
+  const recMilho = INITIAL_RECIPES[2];
+  const steps3 = calculateProductionTimeline(
+    recMilho,
+    '2026-06-05T08:00:00.000Z',
+    1,
+    batches,
+    INITIAL_PREVENTATIVES,
+    {},
+    batch3Id
+  );
+  batches.push({
+    id: batch3Id,
+    lotNumber: 'MLH-1065699',
+    productId: recMilho.id,
+    startDateTime: '2026-06-05T08:00:00.000Z',
+    transferIntervalHours: 1,
+    steps: steps3
+  });
+
+  // Batch 4: SOJA 2nd wave starting June 7, 2026
+  const batch4Id = 'batch-4';
+  const steps4 = calculateProductionTimeline(
+    recSoja,
+    '2026-06-07T06:00:00.000Z',
+    0,
+    batches,
+    INITIAL_PREVENTATIVES,
+    {},
+    batch4Id
+  );
+  batches.push({
+    id: batch4Id,
+    lotNumber: 'SOJ-1065700',
+    productId: recSoja.id,
+    startDateTime: '2026-06-07T06:00:00.000Z',
+    transferIntervalHours: 0,
+    steps: steps4
+  });
+
   return batches;
 }
+
+export const INITIAL_DEVIATIONS: DeviationLog[] = [
+  {
+    id: 'dev-1',
+    timestamp: '2026-06-02T14:30:00.000Z',
+    type: 'DELAY',
+    lotNumber: 'SOJ-1065697',
+    productId: 'rec-soja',
+    productName: 'SOJA (Inoculação Curta)',
+    stepScaleType: '100L',
+    reason: 'Atraso de 2h na estabilização térmica de vapor CIP',
+    category: 'Utilidades',
+    notes: 'Caldeira secundária assumiu a linha sem perda de esterilidade.',
+    details: 'Etapa 100L reprogramada com compensação automática nas janelas seguintes.'
+  },
+  {
+    id: 'dev-2',
+    timestamp: '2026-06-04T09:15:00.000Z',
+    type: 'ROUTE_CHANGE',
+    lotNumber: 'PRM-1065698',
+    productId: 'rec-premier',
+    productName: 'PREMIER (Alta Densidade)',
+    stepScaleType: '500L',
+    reason: 'Redirecionamento preventivo de vaso para inspeção de selo mecânico',
+    category: 'Manutenção Preventiva',
+    notes: 'Transferência redirecionada para vaso reserva higienizado.',
+    details: 'Alocação atualizada sem impacto no volume final do lote.'
+  },
+  {
+    id: 'dev-3',
+    timestamp: '2026-06-06T19:40:00.000Z',
+    type: 'DELAY',
+    lotNumber: 'MLH-1065699',
+    productId: 'rec-milho',
+    productName: 'MILHO - POWER DRY',
+    stepScaleType: 'Envase',
+    reason: 'Aguardando liberação laboratorial de D.O. acima de 1,8',
+    category: 'Qualidade Biológica',
+    notes: 'Amostra validada pelo CQ às 21h10; envase liberado.',
+    details: 'Retenção controlada de 1h30 registrada no histórico do lote.'
+  }
+];

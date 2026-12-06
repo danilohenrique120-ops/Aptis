@@ -109,20 +109,33 @@ function getSanitizedUsers(fallback: User[]): User[] {
 
 export function TenantProvider({ children }: { children: ReactNode }) {
   const [isHydrated, setIsHydrated] = useState(false);
-  const [tenants, setTenants] = useState<Tenant[]>(() => getSanitizedTenants(INITIAL_TENANTS));
-  const [currentTenantId, setCurrentTenantId] = useState<string>(() => {
-    const val = getLocalString(STORAGE_KEYS.CURRENT_TENANT_ID, INITIAL_TENANTS[0].id);
-    return LEGACY_MOCK_TENANT_IDS.has(val) ? INITIAL_TENANTS[0].id : val;
-  });
-  const [users, setUsers] = useState<User[]>(() => getSanitizedUsers(INITIAL_USERS));
-  const [currentUserId, setCurrentUserId] = useState<string>(() => getLocalString(STORAGE_KEYS.CURRENT_USER_ID, INITIAL_USERS[0].id));
-  const [licenses, setLicenses] = useState<License[]>(() => getSanitizedLicenses(INITIAL_LICENSES));
-  const [leads, setLeads] = useState<LeadRequest[]>(() => getLocalInitial(STORAGE_KEYS.LEADS, INITIAL_LEADS));
+  const [isLocalLoaded, setIsLocalLoaded] = useState(false);
+  const [tenants, setTenants] = useState<Tenant[]>(INITIAL_TENANTS);
+  const [currentTenantId, setCurrentTenantId] = useState<string>(INITIAL_TENANTS[0].id);
+  const [users, setUsers] = useState<User[]>(INITIAL_USERS);
+  const [currentUserId, setCurrentUserId] = useState<string>(INITIAL_USERS[0].id);
+  const [licenses, setLicenses] = useState<License[]>(INITIAL_LICENSES);
+  const [leads, setLeads] = useState<LeadRequest[]>(INITIAL_LEADS);
   const [simulatedManager, setSimulatedManager] = useState<User | null>(null);
 
-  // 1. Carrega dados do Supabase e mescla com a fonte da verdade sem resgatar mocks antigos
+  // 1. Hidrata cache local pós-SSR (evita Hydration Mismatch) e carrega dados do Supabase
   useEffect(() => {
     async function loadCloudData() {
+      await Promise.resolve();
+      const storedTenantId = getLocalString(STORAGE_KEYS.CURRENT_TENANT_ID, INITIAL_TENANTS[0].id);
+      const safeTenantId = LEGACY_MOCK_TENANT_IDS.has(storedTenantId)
+        ? INITIAL_TENANTS[0].id
+        : storedTenantId;
+      const storedUserId = getLocalString(STORAGE_KEYS.CURRENT_USER_ID, INITIAL_USERS[0].id);
+
+      setTenants(getSanitizedTenants(INITIAL_TENANTS));
+      setCurrentTenantId(safeTenantId);
+      setUsers(getSanitizedUsers(INITIAL_USERS));
+      setCurrentUserId(storedUserId);
+      setLicenses(getSanitizedLicenses(INITIAL_LICENSES));
+      setLeads(getLocalInitial(STORAGE_KEYS.LEADS, INITIAL_LEADS));
+      setIsLocalLoaded(true);
+
       try {
         // Carregar Tenants do Supabase
         const { data: cloudTenants, error: tErr } = await supabase.from('tenants').select('*');
@@ -186,8 +199,9 @@ export function TenantProvider({ children }: { children: ReactNode }) {
     loadCloudData();
   }, []);
 
-  // Salva no localStorage em toda atualização (protegendo dados sensíveis de leads)
+  // Salva no localStorage em toda atualização (apenas após hidratar o cache local)
   useEffect(() => {
+    if (!isLocalLoaded) return;
     try {
       localStorage.setItem(STORAGE_KEYS.TENANTS, JSON.stringify(tenants));
       localStorage.setItem(STORAGE_KEYS.CURRENT_TENANT_ID, currentTenantId);
@@ -197,7 +211,7 @@ export function TenantProvider({ children }: { children: ReactNode }) {
     } catch (e) {
       console.warn('Erro ao persistir dados no localStorage:', e);
     }
-  }, [tenants, currentTenantId, licenses, users, currentUserId]);
+  }, [isLocalLoaded, tenants, currentTenantId, licenses, users, currentUserId]);
 
   // Sincroniza usuário autenticado via cookie de sessão do servidor
   useEffect(() => {

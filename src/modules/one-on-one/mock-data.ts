@@ -95,12 +95,12 @@ export const INITIAL_TEAM_MEMBERS: TeamMember1on1[] = [
 export const INITIAL_MEETINGS_HISTORY: OneOnOneMeeting[] = [
   {
     id: 'meet-1',
-    tenantId: 'tenant-dhp',
+    tenantId: 'tenant-demo',
     employeeId: 'op-1',
     employeeName: 'José Carlos Nascimento',
     employeeRole: 'Operador Líder de Célula',
     employeeDepartment: 'Usinagem CNC',
-    managerName: 'Danilo Henrique',
+    managerName: 'Ricardo Almeida',
     date: '2026-09-15',
     durationMinutes: 32,
     moodRating: 4,
@@ -115,7 +115,7 @@ export const INITIAL_MEETINGS_HISTORY: OneOnOneMeeting[] = [
         id: 'act-1',
         title: 'Alinhar com Compras a chegada do lote emergencial de pastilhas',
         assignee: 'manager',
-        assigneeName: 'Danilo Henrique',
+        assigneeName: 'Ricardo Almeida',
         dueDate: '2026-09-18',
         status: 'completed'
       },
@@ -132,7 +132,7 @@ export const INITIAL_MEETINGS_HISTORY: OneOnOneMeeting[] = [
       {
         id: 'tr-1',
         speaker: 'manager',
-        speakerName: 'Danilo (Gestor)',
+        speakerName: 'Ricardo (Gestor)',
         timestamp: '00:15',
         text: 'E aí José, tudo bom? Como foi a semana na célula CNC? Sentiu alguma dificuldade com o novo turno?'
       },
@@ -141,17 +141,137 @@ export const INITIAL_MEETINGS_HISTORY: OneOnOneMeeting[] = [
         speaker: 'employee',
         speakerName: 'José Carlos',
         timestamp: '00:45',
-        text: 'Fala Danilo! No geral foi bem positivo, a produção bateu a meta, mas estamos ficando sem pastilhas de corte no armário e isso me preocupa se entrar lote extra.'
+        text: 'Tudo certo! No geral foi bem positivo, a produção bateu a meta, mas estamos ficando sem pastilhas de corte no armário e isso me preocupa se entrar lote extra.'
       },
       {
         id: 'tr-3',
         speaker: 'manager',
-        speakerName: 'Danilo (Gestor)',
+        speakerName: 'Ricardo (Gestor)',
         timestamp: '01:20',
         text: 'Entendido. Eu vou puxar esse chamado direto com Suprimentos hoje mesmo para não deixar você na mão.'
       }
     ],
     notes: 'José está performando com alta liderança natural. Pronto para transicionar para tutor nível O na Matriz ILUO.',
     createdAt: '2026-09-15T10:30:00Z'
+  },
+  {
+    id: 'meet-2',
+    tenantId: 'tenant-demo',
+    employeeId: 'op-2',
+    employeeName: 'Mariana Pires Silva',
+    employeeRole: 'Preparadora de Máquinas',
+    employeeDepartment: 'Estamparia Pesada',
+    managerName: 'Ricardo Almeida',
+    date: '2026-09-02',
+    durationMinutes: 28,
+    moodRating: 3,
+    moodNote: 'Sentindo sobrecarga nos setups de sexta-feira durante troca de molde pesado.',
+    topics: [
+      { id: 't4', title: 'Gargalos no carrinho hidráulico de troca de matrizes', addedBy: 'employee', isDiscussed: true },
+      { id: 't5', title: 'Apoio do ajudante técnico no início do Turno B', addedBy: 'manager', isDiscussed: true }
+    ],
+    actionItems: [
+      {
+        id: 'act-3',
+        title: 'Revisar rodízios e trava hidráulica do carro de transporte de estampos',
+        assignee: 'manager',
+        assigneeName: 'Ricardo Almeida',
+        dueDate: '2026-09-20',
+        status: 'pending'
+      },
+      {
+        id: 'act-4',
+        title: 'Registrar checklist de pré-setup externo 30 min antes da parada da prensa',
+        assignee: 'employee',
+        assigneeName: 'Mariana Pires',
+        dueDate: '2026-09-24',
+        status: 'pending'
+      }
+    ],
+    transcripts: [
+      {
+        id: 'tr-4',
+        speaker: 'manager',
+        speakerName: 'Ricardo (Gestor)',
+        timestamp: '00:12',
+        text: 'Mariana, percebi que na última sexta a troca da Prensa 500T exigiu bastante esforço extra. O que mais travou vocês?'
+      },
+      {
+        id: 'tr-5',
+        speaker: 'employee',
+        speakerName: 'Mariana Pires',
+        timestamp: '00:40',
+        text: 'O carrinho hidráulico está pesado para alinhar o molde grande sozinha no começo do turno.'
+      }
+    ],
+    notes: 'Priorizar manutenção preventiva do carro porta-estampo e pareamento no horário de pico.',
+    createdAt: '2026-09-02T14:15:00Z'
+  },
+  {
+    id: 'meet-3',
+    tenantId: 'tenant-demo',
+    employeeId: 'op-4',
+    employeeName: 'Aline Beatriz Ribeiro',
+    employeeRole: 'Inspetora de Qualidade',
+    employeeDepartment: 'Metrologia & Qualidade',
+    managerName: 'Ricardo Almeida',
+    date: '2026-09-18',
+    durationMinutes: 25,
+    moodRating: 5,
+    moodNote: 'Excelente engajamento após implantação das cartas digitais de liberação de primeira peça.',
+    topics: [
+      { id: 't6', title: 'Redução de 40% no tempo de liberação de lote na tridimensional', addedBy: 'employee', isDiscussed: true },
+      { id: 't7', title: 'Plano de evolução para Especialista de Qualidade Assegurada', addedBy: 'manager', isDiscussed: true }
+    ],
+    actionItems: [
+      {
+        id: 'act-5',
+        title: 'Apresentar case de redução de fila metrológica na reunião mensal da planta',
+        assignee: 'employee',
+        assigneeName: 'Aline Beatriz',
+        dueDate: '2026-09-29',
+        status: 'pending'
+      }
+    ],
+    transcripts: [
+      {
+        id: 'tr-6',
+        speaker: 'manager',
+        speakerName: 'Ricardo (Gestor)',
+        timestamp: '00:10',
+        text: 'Parabéns pelo resultado no laboratório esta semana, Aline. Os supervisores elogiaram muito a velocidade na liberação de primeira peça.'
+      }
+    ],
+    notes: 'Talento de altíssimo potencial para coordenação técnica de qualidade.',
+    createdAt: '2026-09-18T09:00:00Z'
+  },
+  {
+    id: 'meet-4',
+    tenantId: 'tenant-demo',
+    employeeId: 'op-3',
+    employeeName: 'Lucas Ferreira Mendes',
+    employeeRole: 'Operador Técnico Júnior',
+    employeeDepartment: 'Montagem Final',
+    managerName: 'Ricardo Almeida',
+    date: '2026-08-10',
+    durationMinutes: 22,
+    moodRating: 4,
+    moodNote: 'Adaptando-se bem aos primeiros 90 dias na linha de montagem eletromecânica.',
+    topics: [
+      { id: 't8', title: 'Acompanhamento de integração de 90 dias e curva de aprendizado', addedBy: 'manager', isDiscussed: true }
+    ],
+    actionItems: [
+      {
+        id: 'act-6',
+        title: 'Concluir certificação prática de teste de estanqueidade com tutor Gabriel',
+        assignee: 'employee',
+        assigneeName: 'Lucas Ferreira',
+        dueDate: '2026-08-25',
+        status: 'completed'
+      }
+    ],
+    transcripts: [],
+    notes: 'Agendar próxima conversa 1:1 para definir metas do próximo trimestre.',
+    createdAt: '2026-08-10T16:00:00Z'
   }
 ];

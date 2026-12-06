@@ -76,7 +76,7 @@ export const ClientContractModal: React.FC<ClientContractModalProps> = ({
       sponsorRole: sponsorRole.trim(),
       sponsorEmail: sponsorEmail.trim(),
       sponsorPhone: sponsorPhone.trim(),
-      consultantLead: 'Danilo Henrique',
+      consultantLead: 'Ricardo Almeida',
       contractValueMonthly,
       totalContractValue: contractValueMonthly * monthsDuration,
       startDate: editingClient?.startDate || new Date().toISOString().split('T')[0],

@@ -23,7 +23,7 @@ export const PDI_TEMPLATES: PdiTemplate[] = [
         pillar: '70_practice',
         skillCategory: 'Liderança & Rotina',
         deadlineDays: 45,
-        mentorOrSupport: 'Danilo (Gestor de Produção)',
+        mentorOrSupport: 'Ricardo (Gestor de Produção)',
         evidenceCriteria: 'Registro preenchido e assinado de 15 passagens de turno sem falhas de comunicação'
       },
       {
@@ -181,7 +181,7 @@ export const INITIAL_PDIS: EmployeePdi[] = [
         skillCategory: 'Liderança & Comunicação',
         status: 'done',
         deadline: '2026-03-15',
-        mentorOrSupport: 'Danilo (Gestor)',
+        mentorOrSupport: 'Ricardo (Gestor)',
         evidenceCriteria: 'Conduzir com clareza 12 reuniões de início de turno',
         completedAt: '2026-03-12',
         notes: 'Evoluiu muito na postura vocal e objetividade!'
@@ -203,7 +203,7 @@ export const INITIAL_PDIS: EmployeePdi[] = [
         skillCategory: 'Mentoria & Carreira',
         status: 'doing',
         deadline: '2026-05-31',
-        mentorOrSupport: 'Danilo (Gestor)',
+        mentorOrSupport: 'Ricardo (Gestor)',
         evidenceCriteria: 'Registro dos aprendizados nas atas da ferramenta Aptis 1:1'
       },
       {
@@ -223,7 +223,7 @@ export const INITIAL_PDIS: EmployeePdi[] = [
         id: 'chk-1',
         pdiId: 'pdi-1',
         date: '2026-02-15',
-        reviewerName: 'Danilo Henrique',
+        reviewerName: 'Ricardo Almeida',
         evolutionPercent: 35,
         summary: 'Início exemplar do plano. José concluiu o módulo teórico de liderança e já começou a apoiar na condução das reuniões diárias.',
         strengthsNoticed: 'Muito engajamento e vontade de aprender. O time reagiu muito positivamente à sua participação nas reuniões de início de turno.',
@@ -234,7 +234,7 @@ export const INITIAL_PDIS: EmployeePdi[] = [
         id: 'chk-2',
         pdiId: 'pdi-1',
         date: '2026-03-30',
-        reviewerName: 'Danilo Henrique',
+        reviewerName: 'Ricardo Almeida',
         evolutionPercent: 68,
         summary: 'Check-in de meio de ciclo. José concluiu com louvor o DDS e demonstrou clareza na gestão de prioridades. Foco agora na documentação da IT.',
         strengthsNoticed: 'Autoestima em alta e comunicação muito mais firme e empática.',
@@ -319,7 +319,7 @@ export const INITIAL_PDIS: EmployeePdi[] = [
         id: 'chk-201',
         pdiId: 'pdi-2',
         date: '2026-03-25',
-        reviewerName: 'Danilo Henrique',
+        reviewerName: 'Ricardo Almeida',
         evolutionPercent: 82,
         summary: 'Mariana bateu a meta de setup em tempo recorde de 26min. Desempenho acima da expectativa!',
         strengthsNoticed: 'Dedicação impressionante e postura de liderança técnica com o operador ajudante.',
@@ -391,7 +391,7 @@ export const INITIAL_PDIS: EmployeePdi[] = [
         id: 'chk-301',
         pdiId: 'pdi-3',
         date: '2026-03-10',
-        reviewerName: 'Danilo Henrique',
+        reviewerName: 'Ricardo Almeida',
         evolutionPercent: 42,
         summary: 'Lucas está demonstrando grande evolução nas medições. A parceria de mentoria com o José Carlos tem sido fundamental.',
         strengthsNoticed: 'Curiosidade positiva e disciplina no preenchimento das cartas de qualidade.',

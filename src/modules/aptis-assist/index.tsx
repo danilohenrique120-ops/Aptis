@@ -20,6 +20,7 @@ import {
 } from './types';
 import {
   DEFAULT_ASSIST_CONFIG,
+  INITIAL_ASSIST_INCIDENTS,
   INITIAL_ASSIST_KNOWLEDGE_BASE,
   createInitialWelcomeMessage
 } from './mock-data';
@@ -108,7 +109,7 @@ export default function AptisAssistModule() {
   const [incidents, setIncidents] = useTenantStorage<AssistIncident[]>(
     'aptis-assist',
     'incidents',
-    []
+    () => (currentTenant?.id === 'tenant-demo' ? INITIAL_ASSIST_INCIDENTS : [])
   );
   const [config, setConfig] = useTenantStorage<AssistConfig>(
     'aptis-assist',

@@ -20,12 +20,41 @@ function setSafeStorage(key: string, value: string): void {
   } catch {}
 }
 
+function isValidValue(val: unknown): boolean {
+  return val !== null && val !== undefined;
+}
+
+const SEEDED_DEMO_TENANT_IDS = new Set(['tenant-dhp', 'tenant-demo']);
+
+function resolveTenantInitialValue<T>(
+  targetTenantId: string,
+  targetCacheKey: string,
+  dv: T | (() => T)
+): T {
+  const cached = getSafeStorage(targetCacheKey);
+  if (cached) {
+    try {
+      const parsed: unknown = JSON.parse(cached);
+      if (isValidValue(parsed)) {
+        return parsed as T;
+      }
+    } catch {}
+  }
+
+  const rawDefault = typeof dv === 'function' ? (dv as () => T)() : dv;
+
+  // Todo cliente contratante real (fora dos ambientes master/demo)
+  // inicializa 100% limpo, sem dados fictícios de exemplo.
+  if (!SEEDED_DEMO_TENANT_IDS.has(targetTenantId) && Array.isArray(rawDefault)) {
+    return [] as unknown as T;
+  }
+
+  return rawDefault;
+}
+
 /**
  * Hook universal de persistência multi-tenant com Supabase + cache local otimista + real-time.
- *
- * @param toolId Identificador único da ferramenta (ex: 'bacterial-gantt', 'kaizen-manager')
- * @param dataKey Nome do dataset (ex: 'recipes', 'batches', 'projects')
- * @param defaultValue Valor padrão caso ainda não exista no banco ou cache
+ * Garante isolamento estrito por `tenantId`: trocar de login nunca mistura dados entre contas.
  */
 export function useTenantStorage<T>(
   toolId: string,
@@ -37,61 +66,28 @@ export function useTenantStorage<T>(
   const rowId = `${tenantId}:${toolId}:${dataKey}`;
   const localCacheKey = `aptis_${tenantId}_${toolId}_${dataKey}`;
 
-  const getDefault = (): T => {
-    // Requisito Essencial: Todo novo cliente (qualquer tenant diferente do sandbox 'tenant-dhp')
-    // deve inicializar 100% limpo, sem nenhum dado fictício de exemplo, pronto para cadastro do zero!
-    if (tenantId !== 'tenant-dhp') {
-      const rawDefault = typeof defaultValue === 'function' ? (defaultValue as () => T)() : defaultValue;
-      if (Array.isArray(rawDefault)) {
-        return [] as unknown as T;
-      }
-    }
-
-    return typeof defaultValue === 'function'
-      ? (defaultValue as () => T)()
-      : defaultValue;
-  };
-
-  const isValidValue = (val: any): boolean => {
-    if (val === null || val === undefined) return false;
-    return true;
-  };
-
-  // 1. Inicializa com o cache local (0ms de latência) ou valor padrão
-  const [state, setState] = useState<T>(() => {
-    const cached = getSafeStorage(localCacheKey);
-    if (cached) {
-      try {
-        const parsed = JSON.parse(cached);
-        if (isValidValue(parsed)) {
-          return parsed;
-        }
-      } catch {}
-    }
-    return getDefault();
+  const defaultValueRef = useRef(defaultValue);
+  useEffect(() => {
+    defaultValueRef.current = defaultValue;
   });
 
+  const [entry, setEntry] = useState<{ key: string; value: T }>(() => ({
+    key: localCacheKey,
+    value: resolveTenantInitialValue(tenantId, localCacheKey, defaultValue)
+  }));
+
   const [isSynced, setIsSynced] = useState<boolean>(false);
-  const stateRef = useRef<T>(state);
-  stateRef.current = state;
+  const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  // Isolamento imediato em tempo de renderização caso o tenant mude
+  const currentValue: T =
+    entry.key === localCacheKey
+      ? entry.value
+      : resolveTenantInitialValue(tenantId, localCacheKey, defaultValue);
 
-  // 2. Carrega da nuvem (Supabase) e escuta atualizações em Realtime
+  // Carrega da nuvem (Supabase) e escuta atualizações em Realtime
   useEffect(() => {
     let isCancelled = false;
-
-    // Se mudou de tenant, recarrega do cache do novo tenant imediatamente
-    const cached = getSafeStorage(localCacheKey);
-    if (cached) {
-      try {
-        const parsed = JSON.parse(cached);
-        if (isValidValue(parsed)) {
-          setState(parsed);
-          stateRef.current = parsed;
-        }
-      } catch {}
-    }
 
     async function loadCloudData() {
       try {
@@ -102,19 +98,34 @@ export function useTenantStorage<T>(
           .maybeSingle();
 
         if (error) {
+          const fallbackVal = resolveTenantInitialValue(
+            tenantId,
+            localCacheKey,
+            defaultValueRef.current
+          );
+          if (!isCancelled) {
+            setEntry({ key: localCacheKey, value: fallbackVal });
+          }
           console.warn(`[useTenantStorage] Aviso ao carregar ${rowId}:`, error.message);
           return;
         }
 
         if (!isCancelled && data && isValidValue(data.data)) {
-          setState(data.data as T);
-          stateRef.current = data.data as T;
-          setSafeStorage(localCacheKey, JSON.stringify(data.data));
+          const cloudVal = data.data as T;
+          setEntry({ key: localCacheKey, value: cloudVal });
+          setSafeStorage(localCacheKey, JSON.stringify(cloudVal));
           setIsSynced(true);
         } else if (!isCancelled && (!data || !isValidValue(data.data))) {
-          // Nuvem ainda não possui este registro: semeia com o estado local inicial
-          const currentLocal = stateRef.current;
-          if (isValidValue(currentLocal)) {
+          // Nuvem ainda não possui este registro para este tenant específico:
+          // resolve estritamente o valor inicial DESTE tenant (jamais de outro login!)
+          const isolatedSeed = resolveTenantInitialValue(
+            tenantId,
+            localCacheKey,
+            defaultValueRef.current
+          );
+          setEntry({ key: localCacheKey, value: isolatedSeed });
+
+          if (isValidValue(isolatedSeed)) {
             try {
               const { error: upErr } = await supabase
                 .from('tenant_tool_data')
@@ -124,7 +135,7 @@ export function useTenantStorage<T>(
                     tenant_id: tenantId,
                     tool_id: toolId,
                     data_key: dataKey,
-                    data: currentLocal,
+                    data: isolatedSeed,
                     updated_at: new Date().toISOString()
                   },
                   { onConflict: 'id' }
@@ -142,8 +153,7 @@ export function useTenantStorage<T>(
 
     loadCloudData();
 
-    // 3. Subscrição em Realtime para multi-usuários
-    let channel: any = null;
+    let channel: ReturnType<typeof supabase.channel> | null = null;
     try {
       channel = supabase
         .channel(`tenant_tool_sync_${rowId}`)
@@ -155,16 +165,16 @@ export function useTenantStorage<T>(
             table: 'tenant_tool_data',
             filter: `id=eq.${rowId}`
           },
-          (payload) => {
-            if (!isCancelled && payload.new && isValidValue((payload.new as any).data)) {
-              const incoming = (payload.new as any).data as T;
-              setState(incoming);
-              stateRef.current = incoming;
+          payload => {
+            const newRow = payload.new as { data?: unknown } | undefined;
+            if (!isCancelled && newRow && isValidValue(newRow.data)) {
+              const incoming = newRow.data as T;
+              setEntry({ key: localCacheKey, value: incoming });
               setSafeStorage(localCacheKey, JSON.stringify(incoming));
             }
           }
         )
-        .subscribe((status) => {
+        .subscribe(status => {
           if (status === 'SUBSCRIBED') {
             setIsSynced(true);
           }
@@ -183,52 +193,55 @@ export function useTenantStorage<T>(
     };
   }, [tenantId, toolId, dataKey, rowId, localCacheKey]);
 
-  // 4. Setter que atualiza estado local imediatamente e sincroniza com a nuvem
+  // Setter que atualiza estado local imediatamente e sincroniza com a nuvem
   const setPersistedState = useCallback(
     (valOrUpdater: T | ((prev: T) => T)) => {
-      const nextVal =
-        typeof valOrUpdater === 'function'
-          ? (valOrUpdater as (prev: T) => T)(stateRef.current)
-          : valOrUpdater;
+      setEntry(prev => {
+        const baseVal =
+          prev.key === localCacheKey
+            ? prev.value
+            : resolveTenantInitialValue(tenantId, localCacheKey, defaultValueRef.current);
 
-      // Atualização otimista imediata na tela
-      setState(nextVal);
-      stateRef.current = nextVal;
+        const nextVal =
+          typeof valOrUpdater === 'function'
+            ? (valOrUpdater as (prevVal: T) => T)(baseVal)
+            : valOrUpdater;
 
-      // Cache local imediato
-      setSafeStorage(localCacheKey, JSON.stringify(nextVal));
+        setSafeStorage(localCacheKey, JSON.stringify(nextVal));
 
-      // Gravação assíncrona no Supabase com pequeno debounce para evitar throttling de digitação
-      if (saveTimeoutRef.current) {
-        clearTimeout(saveTimeoutRef.current);
-      }
-
-      saveTimeoutRef.current = setTimeout(async () => {
-        try {
-          const { error } = await supabase.from('tenant_tool_data').upsert(
-            {
-              id: rowId,
-              tenant_id: tenantId,
-              tool_id: toolId,
-              data_key: dataKey,
-              data: nextVal,
-              updated_at: new Date().toISOString()
-            },
-            { onConflict: 'id' }
-          );
-
-          if (error) {
-            console.warn(`[useTenantStorage] Erro ao sincronizar nuvem para ${rowId}:`, error.message);
-          } else {
-            setIsSynced(true);
-          }
-        } catch (err) {
-          console.warn(`[useTenantStorage] Exceção ao salvar na nuvem para ${rowId}:`, err);
+        if (saveTimeoutRef.current) {
+          clearTimeout(saveTimeoutRef.current);
         }
-      }, 400);
+
+        saveTimeoutRef.current = setTimeout(async () => {
+          try {
+            const { error } = await supabase.from('tenant_tool_data').upsert(
+              {
+                id: rowId,
+                tenant_id: tenantId,
+                tool_id: toolId,
+                data_key: dataKey,
+                data: nextVal,
+                updated_at: new Date().toISOString()
+              },
+              { onConflict: 'id' }
+            );
+
+            if (error) {
+              console.warn(`[useTenantStorage] Erro ao sincronizar nuvem para ${rowId}:`, error.message);
+            } else {
+              setIsSynced(true);
+            }
+          } catch (err) {
+            console.warn(`[useTenantStorage] Exceção ao salvar na nuvem para ${rowId}:`, err);
+          }
+        }, 400);
+
+        return { key: localCacheKey, value: nextVal };
+      });
     },
     [rowId, tenantId, toolId, dataKey, localCacheKey]
   );
 
-  return [state, setPersistedState, isSynced];
+  return [currentValue, setPersistedState, isSynced];
 }

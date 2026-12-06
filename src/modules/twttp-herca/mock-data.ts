@@ -305,5 +305,84 @@ export const INITIAL_HERCA_INVESTIGATIONS: HercaInvestigation[] = [
     recurrenceCount: 0,
     createdAt: '2026-03-18T03:40:00Z',
     updatedAt: '2026-03-18T10:00:00Z'
+  },
+  {
+    id: 'inv-004',
+    code: 'INV-2026-004',
+    title: 'Torque Fora de Especificação em Flange da Bancada Eletromecânica',
+    incidentDate: '2026-03-21',
+    shift: '1º Turno (06h - 14h)',
+    sector: 'Montagem & Solda Robotizada',
+    station: 'Bancada Montagem Eletromecânica',
+    operatorName: 'Vanessa Castro',
+    operatorExperienceMonths: 8,
+    severity: 'high',
+    impactCategory: 'quality',
+    estimatedLossReais: 9400,
+    incidentDescription: 'Lote de 12 válvulas proporcionais apresentou microvazamento no teste hidrostático final devido à aplicação de 28 Nm em vez de 42 Nm nos parafusos M10 do coletor.',
+    immediateContainment: 'Segregação imediata das 12 unidades na área de quarentena, reaperto com torquímetro digital aferido e reteste de 100% do lote.',
+    status: 'effective_validated',
+    leadInvestigator: 'Rodrigo Santoro (Coordenador de Montagem)',
+    twttp: {
+      knewWhat: true,
+      knewWhatDetails: 'Sabia que todos os 6 parafusos M10 exigiam aperto cruzado com torquímetro.',
+      knewHow: true,
+      knewHowDetails: 'Executou a sequência cruzada corretamente conforme instrução.',
+      knewWhy: true,
+      knewWhyDetails: 'Conhecia o risco de perda de vedação no anel O-ring sob alta pressão.',
+      hadConditions: false,
+      hadConditionsDetails: 'Dois torquímetros de estalo idênticos ficavam pendurados no mesmo suporte de sombra, um calibrado em 28 Nm (modelo compacto) e outro em 42 Nm (modelo industrial).',
+      leaderInstructionMethod: 4,
+      leaderNotes: 'Operadora plenamente capacitada (Nível U), falha induzida exclusivamente pelo posto de trabalho sem diferenciação física de ferramental.'
+    },
+    hercaErrorType: 'slip',
+    hercaSystemicFactors: [
+      'Ferramentas visualmente idênticas compartilhando o mesmo berço na bancada',
+      'Ausência de confirmação eletrônica de torque no CLP da célula de montagem'
+    ],
+    fiveWhys: {
+      why1: 'Por que houve microvazamento no teste final? Porque o torque aplicado nos parafusos M10 foi de 28 Nm em vez de 42 Nm.',
+      why2: 'Por que foi aplicado 28 Nm? Porque a operadora utilizou o torquímetro pré-ajustado do modelo compacto.',
+      why3: 'Por que pegou o torquímetro do outro modelo? Porque ambos têm o mesmo corpo cromado e ficam lado a lado sem trava seletiva.',
+      why4: 'Por que a bancada libera o próximo passo sem validar o torque? Porque utiliza chave mecânica manual sem intertravamento com a receita da OP.',
+      why5: 'Por que não havia Poka-Yoke de seleção de ferramenta? Porque a introdução do segundo modelo na mesma linha não passou por revisão FMEA de posto.',
+      rootCauseCategory: 'GestaoEngenharia',
+      rootCauseStatement: 'Posto de montagem com duas ferramentas pré-calibradas idênticas sem trava seletora Poka-Yoke vinculada à Ordem de Produção.'
+    },
+    actions: [
+      {
+        id: 'act-010',
+        investigationId: 'inv-004',
+        title: 'Suporte inteligente com trava solenóide por OP (Poka-Yoke)',
+        what: 'Instalar berço com sensor indutivo e trava solenóide que libera apenas o torquímetro correspondente ao código de barras da OP lida.',
+        why: 'Eliminar 100% a possibilidade de uso do torquímetro de faixa incorreta.',
+        who: 'Eng. Douglas (Automação)',
+        where: 'Bancada Montagem Eletromecânica 02',
+        whenDate: '2026-03-28',
+        how: 'Integração de leitor 2D com trava eletromagnética 24V no painel de ferramentas.',
+        howMuchCost: 1450,
+        hierarchy: 'poka_yoke',
+        status: 'completed',
+        completedDate: '2026-03-26'
+      },
+      {
+        id: 'act-011',
+        investigationId: 'inv-004',
+        title: 'Codificação cromática nas luvas dos torquímetros e OPL',
+        what: 'Aplicar luva termoencolhível Azul (28 Nm) e Amarela (42 Nm) combinando com a cor do gabarito de montagem e emitir OPL.',
+        why: 'Reforçar identificação visual instantânea na célula.',
+        who: 'Rodrigo Santoro',
+        where: 'Setor de Montagem',
+        whenDate: '2026-03-23',
+        how: 'Padronização 5S + Lição de Ponto Único assinada pelos 2 turnos.',
+        howMuchCost: 90,
+        hierarchy: 'visual_control',
+        status: 'completed',
+        completedDate: '2026-03-22'
+      }
+    ],
+    recurrenceCount: 0,
+    createdAt: '2026-03-21T11:20:00Z',
+    updatedAt: '2026-03-26T17:00:00Z'
   }
 ];

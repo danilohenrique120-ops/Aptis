@@ -42,7 +42,8 @@ export function usePlantEmployees(options: UsePlantEmployeesOptions = {}) {
   const { currentTenant } = useTenant();
   const { sectors } = usePlantSectors();
   const tenantId = currentTenant?.id || 'tenant-dhp';
-  const isDemoTenant = tenantId === 'tenant-dhp' || tenantId === 'dhp-enterprise';
+  const isDemoTenant =
+    tenantId === 'tenant-dhp' || tenantId === 'dhp-enterprise' || tenantId === 'tenant-demo';
 
   const [refreshTick, setRefreshTick] = useState(0);
   const [cloudSnapshots, setCloudSnapshots] = useState<{

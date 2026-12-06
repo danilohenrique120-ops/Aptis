@@ -364,7 +364,7 @@ export default function OneOnOneModule() {
 
   const handleSaveEditedActionItem = (meetingId: string, actionId: string) => {
     if (!editActionTitle.trim()) return;
-    const managerDisplayName = currentUser.name || 'Danilo Henrique';
+    const managerDisplayName = currentUser.name || 'Gestor da Área';
     const updatedMeetings = meetings.map(m => {
       if (m.id === meetingId) {
         return {
@@ -397,7 +397,7 @@ export default function OneOnOneModule() {
       members.find(m => m.id === newQuickActionMemberId) || members[0];
     if (!targetMember) return;
 
-    const managerDisplayName = currentUser.name || 'Danilo Henrique';
+    const managerDisplayName = currentUser.name || 'Gestor da Área';
     const newAction: ActionItem = {
       id: `act-${Date.now()}`,
       title: newQuickActionTitle.trim(),
@@ -1283,7 +1283,7 @@ export default function OneOnOneModule() {
                           }`}
                         >
                           <option value="employee">👤 Liderado ({item.employeeName})</option>
-                          <option value="manager">👔 Gestor ({currentUser.name || 'Danilo Henrique'})</option>
+                          <option value="manager">👔 Gestor ({currentUser.name || 'Gestor da Área'})</option>
                         </select>
                         <input
                           type="date"
@@ -1533,7 +1533,7 @@ export default function OneOnOneModule() {
         <MeetingFormModal
           member={selectedMemberForMeeting}
           allMembers={members}
-          managerName={currentUser.name || 'Danilo Henrique'}
+          managerName={currentUser.name || 'Gestor da Área'}
           tenantId={currentTenant.id}
           editingMeeting={editingMeeting}
           customQuestions={questions}

@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { useTenant } from '@/context/tenant-context';
 import { ProductRecipe, Batch, Preventative, COLOR_OPTIONS, ScaleType, ShiftConfig, PlanningErrorLog, Shift, DeviationLog } from './types';
-import { INITIAL_RECIPES, INITIAL_PREVENTATIVES, getInitialBatches } from './data/mockData';
+import { INITIAL_RECIPES, INITIAL_PREVENTATIVES, INITIAL_DEVIATIONS, getInitialBatches } from './data/mockData';
 import { areIntervalsOverlapping, generateAutomaticPlanning, calculateProductionTimeline, formatFullDate, findBestStartTimes, StartTimeSuggestion, ProductSuggestionDetail, getInoculationDateFromEnvaseStart } from './utils/timeline';
 import GanttTimeline from './components/GanttTimeline';
 import { User, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "firebase/auth";
@@ -43,7 +43,7 @@ export default function BacterialGanttModule() {
   const [recipes, setRecipes] = useTenantStorage<ProductRecipe[]>('bacterial-gantt', 'recipes', INITIAL_RECIPES);
   const [batches, setBatches] = useTenantStorage<Batch[]>('bacterial-gantt', 'batches', getInitialBatches);
   const [preventatives, setPreventatives] = useTenantStorage<Preventative[]>('bacterial-gantt', 'preventatives', INITIAL_PREVENTATIVES);
-  const [deviations, setDeviations] = useTenantStorage<DeviationLog[]>('bacterial-gantt', 'deviations', []);
+  const [deviations, setDeviations] = useTenantStorage<DeviationLog[]>('bacterial-gantt', 'deviations', INITIAL_DEVIATIONS);
   const [scaleCounts, setScaleCounts] = useTenantStorage<FactoryScaleCounts>('bacterial-gantt', 'scale_counts', DEFAULT_SCALE_COUNTS);
 
   const [envaseLinesCount, setEnvaseLinesCount] = useState<number>(3);
@@ -2620,7 +2620,7 @@ export default function BacterialGanttModule() {
 
       {/* FOOTER */}
       <footer className="bg-white border-t border-slate-200 py-4 px-4 text-center text-[11px] font-medium text-slate-400 shrink-0" id="global-footer">
-        © 2026 Sequenciador Gantt PCP Biológico • Planejamento e Controle de Produção de Lotes de Multiplicação Bacteriana • DaniloHenrique120@gmail.com
+        © 2026 Aptis Sequenciador • Planejamento e Controle de Produção de Lotes de Multiplicação Bacteriana • Aptis Industrial Suite
       </footer>
 
       {showAnalyseModal && (

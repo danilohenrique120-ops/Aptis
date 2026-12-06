@@ -229,7 +229,52 @@ const INITIAL_ACTIONS: TrainingAction[] = [
     targetLevel: 3,
     status: 'in_progress',
     scheduledDate: '2026-09-25',
-    notes: 'Treinamento prático em programação de fresamento.'
+    notes: 'Treinamento prático em programação de fresamento e corretores de ferramenta.'
+  },
+  {
+    id: 'act-2',
+    sectorId: 'sec-usinagem',
+    stationId: 'st-retifica',
+    stationName: 'Retífica Cilíndrica CNC',
+    operatorId: 'emp-3',
+    operatorName: 'Felipe Alencar',
+    mentorId: 'emp-1',
+    mentorName: 'Marcos Vinicius',
+    currentLevel: 2,
+    targetLevel: 3,
+    status: 'pending',
+    scheduledDate: '2026-10-08',
+    notes: 'Capacitação em dressagem de rebolo e controle micrométrico IT6.'
+  },
+  {
+    id: 'act-3',
+    sectorId: 'sec-estampagem',
+    stationId: 'st-corte-laser',
+    stationName: 'Corte a Laser Fibra Óptica',
+    operatorId: 'emp-6',
+    operatorName: 'Rodrigo Santoro',
+    mentorId: 'emp-5',
+    mentorName: 'Beatriz Lima',
+    currentLevel: 2,
+    targetLevel: 3,
+    status: 'in_progress',
+    scheduledDate: '2026-10-02',
+    notes: 'Ajuste fino de foco óptico e pressão de nitrogênio para chapas inox 4mm.'
+  },
+  {
+    id: 'act-4',
+    sectorId: 'sec-montagem',
+    stationId: 'st-solda-mig',
+    stationName: 'Célula de Solda Robotizada MIG',
+    operatorId: 'emp-9',
+    operatorName: 'Vanessa Castro',
+    mentorId: 'emp-8',
+    mentorName: 'Gabriel Rocha',
+    currentLevel: 1,
+    targetLevel: 3,
+    status: 'completed',
+    scheduledDate: '2026-10-15',
+    notes: 'Formação prática TWI para cobrir férias do Turno A sem risco de parada.'
   }
 ];
 

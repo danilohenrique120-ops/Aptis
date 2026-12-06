@@ -1019,7 +1019,7 @@ export function PdiDetailView({
                   type="text"
                   value={newActionMentor}
                   onChange={e => setNewActionMentor(e.target.value)}
-                  placeholder="Ex: Danilo (Gestor) ou Engenharia"
+                  placeholder="Ex: Gestor de Produção ou Engenharia"
                   className={`w-full rounded-xl px-2.5 py-2 focus:outline-none ${
                     tintedGlass
                       ? 'aptis-glass-input'
