@@ -85,7 +85,7 @@ export async function POST(request: Request) {
           },
           body: JSON.stringify({
             from: 'Aptis Alertas <onboarding@resend.dev>',
-            to: ['danilohenrique120@gmail.com'],
+            to: ['contato.aptis@gmail.com'],
             subject: `🚨 Novo Lead Aptis: ${companyName} (${toolName})`,
             html: `
               <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 12px;">
