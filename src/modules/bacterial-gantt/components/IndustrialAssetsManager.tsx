@@ -6,8 +6,7 @@
 
 import React, { useState } from 'react';
 import { Asset, ScaleType, FactoryScaleCounts } from '../types';
-import { Edit3, Plus, Trash2, RotateCcw, Check, Sliders, Database, Layers, ShieldCheck, ChevronUp, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
-import { getSafeStorage, setSafeStorage } from '../utils/storage';
+import { Edit3, Plus, Trash2, RotateCcw, Check, Sliders, ShieldCheck, ChevronUp, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 
 interface IndustrialAssetsManagerProps {
   assets: Asset[];
@@ -16,6 +15,12 @@ interface IndustrialAssetsManagerProps {
   onAddAsset: (scaleType: ScaleType, name?: string, capacityLiters?: number) => void;
   onDeleteAsset: (id: string) => void;
   onResetAssets: () => void;
+  customScalesList?: string[];
+  onUpdateCustomScales?: (scales: string[]) => void;
+  customScaleLabels?: Record<ScaleType, string>;
+  onUpdateCustomScaleLabels?: (labels: Record<ScaleType, string>) => void;
+  onDeleteScaleAssets?: (scale: ScaleType) => void;
+  tintedGlass?: boolean;
 }
 
 const DEFAULT_SCALE_LABELS: Record<ScaleType, string> = {
@@ -31,11 +36,15 @@ const BASE_SCALE_TYPES: ScaleType[] = ['Erlenmeyer', 'Balão', '100L', '500L', '
 
 function IndustrialAssetsManager({
   assets,
-  scaleCounts,
   onUpdateAsset,
   onAddAsset,
   onDeleteAsset,
-  onResetAssets
+  onResetAssets,
+  customScalesList: propCustomScales = [],
+  onUpdateCustomScales,
+  customScaleLabels: propCustomLabels,
+  onUpdateCustomScaleLabels,
+  onDeleteScaleAssets
 }: IndustrialAssetsManagerProps) {
   const [activeScaleTab, setActiveScaleTab] = useState<ScaleType>('3000_5000L');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -43,34 +52,21 @@ function IndustrialAssetsManager({
   const [editCapacity, setEditCapacity] = useState<number | undefined>(undefined);
   const [isCollapsed, setIsCollapsed] = useState<boolean>(false);
 
-  // Custom scales list state
-  const [customScalesList, setCustomScalesList] = useState<string[]>(() => {
-    const saved = getSafeStorage('pcp_custom_scales_list');
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      } catch (e) {}
-    }
-    return [];
-  });
+  const [localCustomScales, setLocalCustomScales] = useState<string[]>([]);
+  const customScalesList = onUpdateCustomScales ? propCustomScales : localCustomScales;
+  const updateCustomScales = onUpdateCustomScales || setLocalCustomScales;
 
+  const cleanCustomScales = customScalesList.filter(s => !BASE_SCALE_TYPES.includes(s as ScaleType));
   const allScaleTypes: ScaleType[] = [
     ...BASE_SCALE_TYPES,
-    ...customScalesList.filter(s => !BASE_SCALE_TYPES.includes(s as ScaleType)) as ScaleType[]
+    ...(cleanCustomScales as ScaleType[])
   ];
 
-  // Custom tab labels state
-  const [customScaleLabels, setCustomScaleLabels] = useState<Record<ScaleType, string>>(() => {
-    const saved = getSafeStorage('pcp_custom_scale_labels');
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (parsed && typeof parsed === 'object') return { ...DEFAULT_SCALE_LABELS, ...parsed };
-      } catch (e) {}
-    }
-    return DEFAULT_SCALE_LABELS;
-  });
+  const [localScaleLabels, setLocalScaleLabels] = useState<Record<ScaleType, string>>(DEFAULT_SCALE_LABELS);
+  const customScaleLabels: Record<ScaleType, string> = propCustomLabels
+    ? { ...DEFAULT_SCALE_LABELS, ...propCustomLabels }
+    : localScaleLabels;
+  const updateScaleLabels = onUpdateCustomScaleLabels || setLocalScaleLabels;
 
   const [editingTabScale, setEditingTabScale] = useState<ScaleType | null>(null);
   const [editTabLabelInput, setEditTabLabelInput] = useState<string>('');
@@ -83,8 +79,7 @@ function IndustrialAssetsManager({
     const clean = editTabLabelInput.trim();
     if (!clean) return;
     const updated = { ...customScaleLabels, [scale]: clean };
-    setCustomScaleLabels(updated);
-    setSafeStorage('pcp_custom_scale_labels', JSON.stringify(updated));
+    updateScaleLabels(updated);
     setEditingTabScale(null);
   };
 
@@ -94,15 +89,11 @@ function IndustrialAssetsManager({
     if (!nameClean) return;
 
     const key = nameClean;
-    if (!customScalesList.includes(key)) {
-      const updatedScales = [...customScalesList, key];
-      setCustomScalesList(updatedScales);
-      setSafeStorage('pcp_custom_scales_list', JSON.stringify(updatedScales));
+    if (!cleanCustomScales.includes(key) && !BASE_SCALE_TYPES.includes(key)) {
+      updateCustomScales([...cleanCustomScales, key]);
     }
 
-    const updatedLabels = { ...customScaleLabels, [key]: nameClean };
-    setCustomScaleLabels(updatedLabels);
-    setSafeStorage('pcp_custom_scale_labels', JSON.stringify(updatedLabels));
+    updateScaleLabels({ ...customScaleLabels, [key]: nameClean });
 
     setActiveScaleTab(key as ScaleType);
     setShowAddScaleModal(false);
@@ -111,33 +102,36 @@ function IndustrialAssetsManager({
   };
 
   const handleDeleteCustomScaleTab = (scale: ScaleType) => {
-    if (confirm(`Deseja excluir a escala "${customScaleLabels[scale] || scale}"?`)) {
-      const updatedScales = customScalesList.filter(s => s !== scale);
-      setCustomScalesList(updatedScales);
-      setSafeStorage('pcp_custom_scales_list', JSON.stringify(updatedScales));
+    const assetsInScale = assets.filter(a => a.scaleType === scale).length;
+    const msg = assetsInScale > 0
+      ? `Deseja excluir a escala "${customScaleLabels[scale] || scale}" e remover seus ${assetsInScale} equipamento(s)?`
+      : `Deseja excluir a escala "${customScaleLabels[scale] || scale}"?`;
+    if (confirm(msg)) {
+      updateCustomScales(cleanCustomScales.filter(s => s !== scale));
 
       const copyLabels = { ...customScaleLabels };
       delete copyLabels[scale];
-      setCustomScaleLabels(copyLabels);
-      setSafeStorage('pcp_custom_scale_labels', JSON.stringify(copyLabels));
+      updateScaleLabels(copyLabels);
+
+      if (onDeleteScaleAssets) {
+        onDeleteScaleAssets(scale);
+      }
 
       setActiveScaleTab('3000_5000L');
     }
   };
 
   const handleMoveScaleTab = (scale: ScaleType, direction: 'left' | 'right') => {
-    const currentIndex = allScaleTypes.indexOf(scale);
+    const currentIndex = cleanCustomScales.indexOf(scale);
     if (currentIndex < 0) return;
     const targetIndex = direction === 'left' ? currentIndex - 1 : currentIndex + 1;
-    if (targetIndex < 0 || targetIndex >= allScaleTypes.length) return;
+    if (targetIndex < 0 || targetIndex >= cleanCustomScales.length) return;
 
-    const reorderedAll = [...allScaleTypes];
-    const temp = reorderedAll[currentIndex];
-    reorderedAll[currentIndex] = reorderedAll[targetIndex];
-    reorderedAll[targetIndex] = temp;
-
-    setCustomScalesList(reorderedAll.filter(s => !BASE_SCALE_TYPES.includes(s)));
-    setSafeStorage('pcp_custom_scales_list', JSON.stringify(reorderedAll));
+    const reordered = [...cleanCustomScales];
+    const temp = reordered[currentIndex];
+    reordered[currentIndex] = reordered[targetIndex];
+    reordered[targetIndex] = temp;
+    updateCustomScales(reordered);
   };
 
   // New asset form
@@ -179,7 +173,7 @@ function IndustrialAssetsManager({
               <h3 className="font-bold text-slate-800 text-xs sm:text-sm uppercase tracking-wider">
                 Mapeamento de Equipamentos & Nomenclatura da Planta
               </h3>
-              <span className="hidden sm:inline-block px-2 py-0.5 bg-indigo-50 text-indigo-700 border border-indigo-150 rounded-full text-[10px] font-black uppercase tracking-tight">
+              <span className="hidden sm:inline-block px-2 py-0.5 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-full text-[10px] font-black uppercase tracking-tight">
                 {assets.length} ativos
               </span>
             </div>
@@ -193,7 +187,7 @@ function IndustrialAssetsManager({
           <button
             type="button"
             onClick={() => setIsCollapsed(!isCollapsed)}
-            className="flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-slate-700 bg-white border border-slate-250 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer shadow-3xs"
+            className="flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer shadow-2xs"
             title={isCollapsed ? "Expandir mapeamento de equipamentos" : "Minimizar mapeamento de equipamentos"}
           >
             {isCollapsed ? (
@@ -214,7 +208,7 @@ function IndustrialAssetsManager({
                 onResetAssets();
               }
             }}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-600 bg-white border border-slate-250 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer shadow-3xs"
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-600 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer shadow-2xs"
             title="Restaurar nomenclatura padrão dos reatores"
           >
             <RotateCcw size={13} /> Restaurar Padrão
@@ -233,14 +227,15 @@ function IndustrialAssetsManager({
                 const labelText = customScaleLabels[scale] || (DEFAULT_SCALE_LABELS[scale] || scale);
                 const isEditingThisTab = editingTabScale === scale;
                 const isCustom = !BASE_SCALE_TYPES.includes(scale);
+                const customIdx = cleanCustomScales.indexOf(scale);
 
                 return (
                   <div
                     key={scale}
                     className={`px-3 py-2 text-xs font-bold rounded-t-xl transition-all flex items-center gap-1.5 border-t border-x ${
                       isActive
-                        ? 'bg-white text-slate-900 border-slate-200 border-b-white -mb-px font-extrabold shadow-3xs'
-                        : 'bg-slate-100/70 text-slate-500 border-transparent hover:bg-slate-150'
+                        ? 'bg-white text-slate-900 border-slate-200 border-b-white -mb-px font-extrabold shadow-2xs'
+                        : 'bg-slate-100/70 text-slate-500 border-transparent hover:bg-slate-200/70'
                     }`}
                   >
                     {isEditingThisTab ? (
@@ -288,21 +283,45 @@ function IndustrialAssetsManager({
                       </button>
                     )}
 
-                    <span className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
                       count > 0 ? (isActive ? 'bg-slate-900 text-white' : 'bg-slate-200 text-slate-700') : 'bg-rose-100 text-rose-700 font-extrabold'
                     }`}>
                       {count}
                     </span>
 
-                    {isCustom && isActive && count === 0 && (
-                      <button
-                        type="button"
-                        onClick={(e) => { e.stopPropagation(); handleDeleteCustomScaleTab(scale); }}
-                        className="p-0.5 text-rose-500 hover:text-rose-700 hover:bg-rose-100 rounded transition-colors cursor-pointer"
-                        title="Excluir esta aba personalizada"
-                      >
-                        <Trash2 size={11} />
-                      </button>
+                    {isCustom && isActive && (
+                      <div className="flex items-center gap-0.5">
+                        {cleanCustomScales.length > 1 && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={customIdx <= 0}
+                              onClick={(e) => { e.stopPropagation(); handleMoveScaleTab(scale, 'left'); }}
+                              className="p-0.5 text-slate-400 hover:text-slate-700 disabled:opacity-30 rounded cursor-pointer"
+                              title="Mover aba para a esquerda"
+                            >
+                              <ChevronLeft size={11} />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={customIdx >= cleanCustomScales.length - 1}
+                              onClick={(e) => { e.stopPropagation(); handleMoveScaleTab(scale, 'right'); }}
+                              className="p-0.5 text-slate-400 hover:text-slate-700 disabled:opacity-30 rounded cursor-pointer"
+                              title="Mover aba para a direita"
+                            >
+                              <ChevronRight size={11} />
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          onClick={(e) => { e.stopPropagation(); handleDeleteCustomScaleTab(scale); }}
+                          className="p-0.5 text-rose-500 hover:text-rose-700 hover:bg-rose-100 rounded transition-colors cursor-pointer"
+                          title="Excluir esta aba personalizada"
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      </div>
                     )}
                   </div>
                 );
@@ -314,7 +333,7 @@ function IndustrialAssetsManager({
                   setNewScaleTabName('');
                   setShowAddScaleModal(true);
                 }}
-                className="px-3 py-2 text-xs font-black text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-t-xl transition-all cursor-pointer flex items-center gap-1.5 shadow-3xs ml-1"
+                className="px-3 py-2 text-xs font-black text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-t-xl transition-all cursor-pointer flex items-center gap-1.5 shadow-2xs ml-1"
                 title="Adicionar uma nova escala, reator ou rota para a planta"
               >
                 <Plus size={13} />
@@ -390,7 +409,7 @@ function IndustrialAssetsManager({
                   }
                   setShowAddForm(true);
                 }}
-                className="flex items-center gap-1 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer shadow-3xs"
+                className="flex items-center gap-1 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer shadow-2xs"
               >
                 <Plus size={14} /> Adicionar Reator / Linha
               </button>
@@ -452,7 +471,7 @@ function IndustrialAssetsManager({
 
             {/* List of assets in active scale */}
             {scaleAssets.length === 0 ? (
-              <div className="p-6 text-center bg-slate-50 rounded-xl border border-dashed border-slate-250 text-slate-400 space-y-1.5">
+              <div className="p-6 text-center bg-slate-50 rounded-xl border border-dashed border-slate-200 text-slate-400 space-y-1.5">
                 <ShieldCheck size={26} className="mx-auto text-slate-300" />
                 <p className="text-xs font-semibold text-slate-600">Nenhum equipamento cadastrado nesta escala.</p>
                 <p className="text-[11px] text-slate-400">Esta escala será desativada do Gantt e das receitas para este cliente.</p>
@@ -468,7 +487,7 @@ function IndustrialAssetsManager({
                   className={`p-3.5 rounded-xl border transition-all flex items-center justify-between gap-3 ${
                     isEditing
                       ? 'bg-amber-50/70 border-amber-300 shadow-sm'
-                      : 'bg-white border-slate-200 hover:border-slate-300 shadow-3xs'
+                      : 'bg-white border-slate-200 hover:border-slate-300 shadow-2xs'
                   }`}
                 >
                   {isEditing ? (
@@ -518,7 +537,7 @@ function IndustrialAssetsManager({
                         <div className="flex items-center gap-2">
                           <span className="font-bold text-slate-800 text-xs font-mono">{asset.name}</span>
                           {asset.capacityLiters && (
-                            <span className="px-1.5 py-0.2 bg-slate-100 text-slate-600 rounded text-[10px] font-mono font-bold border border-slate-200">
+                            <span className="px-1.5 py-0.5 bg-slate-100 text-slate-600 rounded text-[10px] font-mono font-bold border border-slate-200">
                               {asset.capacityLiters.toLocaleString('pt-BR')} L
                             </span>
                           )}
@@ -530,7 +549,7 @@ function IndustrialAssetsManager({
                         <button
                           type="button"
                           onClick={() => handleStartEdit(asset)}
-                          className="p-1.5 text-slate-400 hover:text-indigo-650 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
+                          className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
                           title="Editar nome e capacidade do equipamento"
                         >
                           <Edit3 size={14} />

@@ -22,6 +22,75 @@ export function areIntervalsOverlapping(
   return s1 < e2 && s2 < e1;
 }
 
+const STANDARD_SCALES = new Set(['Erlenmeyer', 'Balão', '100L', '500L', '3000L', '5000L', '3000_5000L', 'Envase']);
+
+export function getEffectiveSetupHours(
+  setupTimes: Record<ScaleType, number> | undefined,
+  scaleType: ScaleType
+): number {
+  if (!setupTimes) return 0;
+  if (setupTimes[scaleType] !== undefined) return setupTimes[scaleType];
+  if (scaleType === '5000L' || scaleType === '3000L') {
+    return setupTimes['3000_5000L'] || 0;
+  }
+  return 0;
+}
+
+export function areScalesCompatible(recipeScale: ScaleType, assetScale: ScaleType): boolean {
+  if (recipeScale === assetScale) return true;
+  if (
+    (recipeScale === '3000_5000L' || recipeScale === '5000L' || recipeScale === '3000L') &&
+    (assetScale === '3000_5000L' || assetScale === '5000L' || assetScale === '3000L')
+  ) {
+    return true;
+  }
+  if (!STANDARD_SCALES.has(recipeScale) || !STANDARD_SCALES.has(assetScale)) {
+    const rClean = recipeScale.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const aClean = assetScale.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (rClean && rClean === aClean) return true;
+  }
+  return false;
+}
+
+export function getCompatibleAssetsForScale(pool: Asset[], scaleType: ScaleType): Asset[] {
+  return pool.filter(a => {
+    if (a.scaleType === scaleType) return true;
+    if (scaleType === '3000L') {
+      return (a.scaleType === '3000_5000L' || a.scaleType === '3000L') && a.capacityLiters === 3000;
+    }
+    if (scaleType === '5000L') {
+      return (a.scaleType === '3000_5000L' || a.scaleType === '5000L') && (a.capacityLiters === 5000 || !a.capacityLiters);
+    }
+    if (scaleType === '3000_5000L') {
+      return a.scaleType === '3000_5000L' || a.scaleType === '5000L' || a.scaleType === '3000L';
+    }
+
+    // Flexible matching ONLY for custom scale types
+    if (!STANDARD_SCALES.has(scaleType)) {
+      const sClean = scaleType.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const aTypeClean = a.scaleType.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const aNameClean = a.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+      if (sClean && aTypeClean === sClean) return true;
+      if (sClean && !STANDARD_SCALES.has(a.scaleType) && (aNameClean.includes(sClean) || sClean.includes(aNameClean))) return true;
+    }
+
+    return false;
+  });
+}
+
+export function getConclusiveStep(batch: Batch, recipe?: ProductRecipe): ScheduledStep | undefined {
+  if (!batch?.steps || batch.steps.length === 0) return undefined;
+  if (
+    recipe?.finalStepIndex !== undefined &&
+    recipe.finalStepIndex >= 0 &&
+    recipe.finalStepIndex < batch.steps.length
+  ) {
+    return batch.steps[recipe.finalStepIndex];
+  }
+  return batch.steps.find(s => s.scaleType === 'Envase') || batch.steps[batch.steps.length - 1];
+}
+
 /**
  * Finds the first asset of a given ScaleType that has NO scheduling overlaps
  * with any existing batches or preventatives during the specified timeframe (including setup/preparation times).
@@ -41,23 +110,7 @@ export function findFirstAvailableAsset(
   const envaseCount = envaseLinesCount || 3;
   const pool = (customAssets && customAssets.length > 0) ? customAssets : getAssetsPool(envaseCount);
 
-  let compatibleAssets = pool.filter(a => {
-    if (a.scaleType === scaleType) return true;
-    if (scaleType === '3000L') return a.scaleType === '3000_5000L' && a.capacityLiters === 3000;
-    if (scaleType === '5000L') return a.scaleType === '3000_5000L' && (a.capacityLiters === 5000 || !a.capacityLiters);
-    if (scaleType === '3000_5000L') return a.scaleType === '3000_5000L';
-
-    // Flexible matching for custom scale types or equipment names (e.g. "Biorreator 200L" vs "200L")
-    const sClean = scaleType.toLowerCase().replace(/[^a-z0-9]/g, '');
-    const aTypeClean = a.scaleType.toLowerCase().replace(/[^a-z0-9]/g, '');
-    const aNameClean = a.name.toLowerCase().replace(/[^a-z0-9]/g, '');
-
-    if (aTypeClean === sClean) return true;
-    if (sClean && (aNameClean.includes(sClean) || sClean.includes(aNameClean))) return true;
-    if (sClean && (aTypeClean.includes(sClean) || sClean.includes(aTypeClean))) return true;
-
-    return false;
-  });
+  let compatibleAssets = getCompatibleAssetsForScale(pool, scaleType);
 
   if (compatibleAssets.length === 0) {
     compatibleAssets = [{
@@ -89,7 +142,7 @@ export function findFirstAvailableAsset(
 
   const s1 = new Date(start).getTime();
   const e1 = new Date(end).getTime();
-  const setup1 = setupTimes ? (setupTimes[scaleType] || 0) : 0;
+  const setup1 = getEffectiveSetupHours(setupTimes, scaleType);
   const e1Setup = e1 + setup1 * 60 * 60 * 1000;
 
   for (const asset of compatibleAssets) {
@@ -102,7 +155,7 @@ export function findFirstAvailableAsset(
         if (normalizeAssetId(step.assetId, envaseCount) === asset.id) {
           const s2 = new Date(step.startDateTime).getTime();
           const e2 = new Date(step.endDateTime).getTime();
-          const setup2 = setupTimes ? (setupTimes[step.scaleType] || 0) : 0;
+          const setup2 = getEffectiveSetupHours(setupTimes, step.scaleType);
           const e2Setup = e2 + setup2 * 60 * 60 * 1000;
 
           if (s1 < e2Setup && s2 < e1Setup) {
@@ -210,7 +263,10 @@ export function getInoculationDateForAnchoredScale(
   transferIntervalHours: number = 0
 ): Date {
   const stepsDef = recipe.steps;
-  const targetStepIndex = stepsDef.findIndex(s => s.scaleType === scaleType);
+  let targetStepIndex = stepsDef.findIndex(s => s.scaleType === scaleType);
+  if (targetStepIndex < 0) {
+    targetStepIndex = stepsDef.findIndex(s => areScalesCompatible(s.scaleType, scaleType));
+  }
   
   if (targetStepIndex <= 0) {
     return new Date(targetDate);
@@ -228,35 +284,71 @@ export function getInoculationDateForAnchoredScale(
 
 /**
  * Computes the real volume yielded by a batch based on its allocated bioreactor asset capacity (e.g. 5000L vs 3000L vs custom).
- * If the recipe defines specific yields per scale (e.g. yield3kL), it uses the custom recipe yield.
- * Otherwise, it scales proportionally based on asset capacity relative to 5000L.
+ * Contaminated batches yield 0L of finished product.
  */
 export function getBatchYield(batch: Batch, recipe?: ProductRecipe, assetsOrEnvaseCount?: Asset[] | number): number {
+  if (batch?.isContaminated) return 0;
   if (!recipe) return 5000;
   if (!batch || !batch.steps || batch.steps.length === 0) {
     return recipe.yieldPerBatch || 5000;
   }
 
-  const fermentsStep = batch.steps.find(s => s.scaleType === '3000_5000L') || batch.steps.find(s => s.scaleType === '500L');
-  if (fermentsStep && fermentsStep.assetId) {
-    const envaseCount = typeof assetsOrEnvaseCount === 'number' ? assetsOrEnvaseCount : 3;
-    const assets = Array.isArray(assetsOrEnvaseCount) ? assetsOrEnvaseCount : getAssetsPool(envaseCount);
-    const asset = assets.find(a => normalizeAssetId(a.id, envaseCount) === normalizeAssetId(fermentsStep.assetId, envaseCount));
-    
-    if (asset && asset.capacityLiters) {
-      if (asset.capacityLiters === 3000 && recipe.yield3kL !== undefined && recipe.yield3kL > 0) {
-        return recipe.yield3kL;
+  const envaseCount = typeof assetsOrEnvaseCount === 'number' ? assetsOrEnvaseCount : 3;
+  const assets = Array.isArray(assetsOrEnvaseCount) ? assetsOrEnvaseCount : getAssetsPool(envaseCount);
+
+  const maxStepIdx = (
+    recipe.finalStepIndex !== undefined &&
+    recipe.finalStepIndex >= 0 &&
+    recipe.finalStepIndex < batch.steps.length
+  )
+    ? recipe.finalStepIndex
+    : batch.steps.length - 1;
+
+  const candidateSteps = batch.steps.slice(0, maxStepIdx + 1);
+  const fermentsStep =
+    [...candidateSteps].reverse().find(s =>
+      s.scaleType === '3000_5000L' || s.scaleType === '5000L' || s.scaleType === '3000L'
+    ) ||
+    [...candidateSteps].reverse().find(s => s.scaleType === '500L') ||
+    [...candidateSteps].reverse().find(s => s.scaleType === '100L') ||
+    [...candidateSteps].reverse().find(s => {
+      const a = assets.find(item => normalizeAssetId(item.id, envaseCount) === normalizeAssetId(s.assetId, envaseCount));
+      return Boolean(a?.capacityLiters && a.capacityLiters > 0);
+    });
+
+  if (fermentsStep) {
+    const asset = fermentsStep.assetId
+      ? assets.find(a => normalizeAssetId(a.id, envaseCount) === normalizeAssetId(fermentsStep.assetId, envaseCount))
+      : undefined;
+
+    const cap = asset?.capacityLiters || (
+      fermentsStep.scaleType === '3000L' ? 3000 :
+      fermentsStep.scaleType === '5000L' ? 5000 :
+      fermentsStep.scaleType === '500L' ? 500 :
+      fermentsStep.scaleType === '100L' ? 100 : undefined
+    );
+
+    if (cap) {
+      if (cap === 3000) {
+        return (recipe.yield3kL !== undefined && recipe.yield3kL > 0)
+          ? recipe.yield3kL
+          : Math.round((recipe.yieldPerBatch || 5000) * (3000 / 5000));
       }
-      if (asset.capacityLiters === 500 && recipe.yield500L !== undefined && recipe.yield500L > 0) {
-        return recipe.yield500L;
+      if (cap === 500) {
+        return (recipe.yield500L !== undefined && recipe.yield500L > 0)
+          ? recipe.yield500L
+          : Math.round((recipe.yieldPerBatch || 5000) * (500 / 5000));
       }
-      if (asset.capacityLiters === 100 && recipe.yield100L !== undefined && recipe.yield100L > 0) {
-        return recipe.yield100L;
+      if (cap === 100) {
+        return (recipe.yield100L !== undefined && recipe.yield100L > 0)
+          ? recipe.yield100L
+          : Math.round((recipe.yieldPerBatch || 5000) * (100 / 5000));
       }
-      if (asset.capacityLiters === 5000) {
-        return recipe.yieldPerBatch;
+      if (cap === 5000) {
+        return recipe.yieldPerBatch || 5000;
       }
-      return Math.round((recipe.yieldPerBatch || 5000) * (asset.capacityLiters / 5000));
+      const refCap = recipe.batchVolume && recipe.batchVolume > 0 ? recipe.batchVolume : 5000;
+      return Math.round((recipe.yieldPerBatch || 5000) * (cap / refCap));
     }
   }
 
@@ -318,17 +410,25 @@ export function isDateTimeInWorkingHours(dateTime: Date | string, config: ShiftC
   }
   
   return shifts.some(sh => {
-    if (!sh.workDays || !sh.workDays.includes(day)) {
+    if (!sh.workDays || sh.workDays.length === 0) {
       return false;
     }
     const startMin = parseTimeToMinutes(sh.startHour);
     const endMin = parseTimeToMinutes(sh.endHour);
     
     if (startMin <= endMin) {
-      return minutes >= startMin && minutes <= endMin;
+      return sh.workDays.includes(day) && minutes >= startMin && minutes <= endMin;
     } else {
-      // Overnight shift (e.g. 22:00 to 06:00)
-      return minutes >= startMin || minutes <= endMin;
+      // Overnight shift (e.g. 22:00 to 06:00):
+      // Evening hours belong to today's shift; early morning hours belong to yesterday's shift
+      if (minutes >= startMin) {
+        return sh.workDays.includes(day);
+      }
+      if (minutes <= endMin) {
+        const prevDay = (day + 6) % 7;
+        return sh.workDays.includes(prevDay);
+      }
+      return false;
     }
   });
 }
@@ -424,7 +524,7 @@ export function checkStepsOverlap(
   for (const step of steps) {
     const s1 = new Date(step.startDateTime).getTime();
     const e1 = new Date(step.endDateTime).getTime();
-    const setup1 = setupTimes ? (setupTimes[step.scaleType] || 0) : 0;
+    const setup1 = getEffectiveSetupHours(setupTimes, step.scaleType);
     const e1Setup = e1 + setup1 * 60 * 60 * 1000;
     const stepAssetId = normalizeAssetId(step.assetId, envaseCount);
 
@@ -444,7 +544,7 @@ export function checkStepsOverlap(
         if (normalizeAssetId(st.assetId, envaseCount) !== stepAssetId) return false;
         const s2 = new Date(st.startDateTime).getTime();
         const e2 = new Date(st.endDateTime).getTime();
-        const setup2 = setupTimes ? (setupTimes[st.scaleType] || 0) : 0;
+        const setup2 = getEffectiveSetupHours(setupTimes, st.scaleType);
         const e2Setup = e2 + setup2 * 60 * 60 * 1000;
         return s1 < e2Setup && s2 < e1Setup;
       });
@@ -605,11 +705,34 @@ export function getInoculationDateFromEnvaseStart(
   envaseStartDate: Date,
   transferIntervalHours: number
 ): Date {
-  let totalHoursBeforeEnvase = 0;
-  for (let i = 0; i < recipe.steps.length - 1; i++) {
-    totalHoursBeforeEnvase += recipe.steps[i].durationHours + transferIntervalHours;
+  const envaseIdx = recipe.steps.findIndex(s => s.scaleType === 'Envase');
+  const conclusiveIdx = (
+    recipe.finalStepIndex !== undefined &&
+    recipe.finalStepIndex >= 0 &&
+    recipe.finalStepIndex < recipe.steps.length
+  )
+    ? recipe.finalStepIndex
+    : (envaseIdx >= 0 ? envaseIdx : Math.max(0, recipe.steps.length - 1));
+
+  let totalHoursBeforeConclusive = 0;
+  for (let i = 0; i < conclusiveIdx; i++) {
+    totalHoursBeforeConclusive += recipe.steps[i].durationHours + transferIntervalHours;
   }
-  return new Date(envaseStartDate.getTime() - totalHoursBeforeEnvase * 60 * 60 * 1000);
+  return new Date(envaseStartDate.getTime() - totalHoursBeforeConclusive * 60 * 60 * 1000);
+}
+
+function getStepOpCode(scaleType: ScaleType, lotNumber: string): string {
+  switch (scaleType) {
+    case 'Erlenmeyer': return `${lotNumber}-ERL`;
+    case 'Balão': return `${lotNumber}-BAL`;
+    case '100L': return `${lotNumber}-100L`;
+    case '500L': return `${lotNumber}-500L`;
+    case '3000L': return `${lotNumber}-3K`;
+    case '5000L':
+    case '3000_5000L': return `${lotNumber}-5K`;
+    case 'Envase': return lotNumber;
+    default: return `${lotNumber}-${scaleType.toUpperCase().replace(/\s+/g, '-')}`;
+  }
 }
 
 /**
@@ -617,32 +740,12 @@ export function getInoculationDateFromEnvaseStart(
  * implementing staggered scheduling based on packaging line availability and backward offsets.
  */
 export function assignStepOpNumbers(steps: ScheduledStep[], lotNumber: string): ScheduledStep[] {
-  return steps.map((step, idx) => {
-    let scaleSuffix = '';
-    switch (step.scaleType) {
-      case 'Erlenmeyer': scaleSuffix = '-ERL'; break;
-      case 'Balão': scaleSuffix = '-BAL'; break;
-      case '100L': scaleSuffix = '-100L'; break;
-      case '500L': scaleSuffix = '-500L'; break;
-      case '3000_5000L': scaleSuffix = '-5K'; break;
-      case 'Envase': scaleSuffix = '-ENV'; break;
-      default: scaleSuffix = `-${step.scaleType}`; break;
-    }
-
-    const opNumber = step.scaleType === 'Envase' ? lotNumber : `${lotNumber}${scaleSuffix}`;
-
-    let parentOpNumber: string | undefined = undefined;
-    if (idx > 0) {
-      const prevStep = steps[idx - 1];
-      parentOpNumber = prevStep.scaleType === 'Envase' ? lotNumber : `${lotNumber}-${prevStep.scaleType === '3000_5000L' ? '5K' : prevStep.scaleType.toUpperCase().substring(0, 4)}`;
-    }
-
-    return {
-      ...step,
-      opNumber,
-      parentOpNumber
-    };
-  });
+  const computedOps = steps.map(step => getStepOpCode(step.scaleType, lotNumber));
+  return steps.map((step, idx) => ({
+    ...step,
+    opNumber: computedOps[idx],
+    parentOpNumber: idx > 0 ? computedOps[idx - 1] : undefined
+  }));
 }
 
 export function generateAutomaticPlanning(
@@ -926,17 +1029,20 @@ export function findBestStartTimes(
         preventatives,
         shiftConfig,
         setupTimes,
-        envaseLinesCount
+        envaseLinesCount,
+        undefined,
+        undefined,
+        customAssets
       );
       
       let batchesToCount = result.scheduledBatches;
       if (restrictToMonth) {
         batchesToCount = result.scheduledBatches.filter(b => {
-          const envaseStep = b.steps.find(s => s.scaleType === 'Envase');
-          if (!envaseStep) return false;
-          const envaseStartMs = new Date(envaseStep.startDateTime).getTime();
-          const envaseEndMs = new Date(envaseStep.endDateTime).getTime();
-          return envaseEndMs >= targetMonthStartMs && envaseStartMs <= targetMonthEndMs;
+          const endStep = getConclusiveStep(b, item.recipe);
+          if (!endStep) return false;
+          const stepStartMs = new Date(endStep.startDateTime).getTime();
+          const stepEndMs = new Date(endStep.endDateTime).getTime();
+          return stepEndMs >= targetMonthStartMs && stepStartMs <= targetMonthEndMs;
         });
       }
 

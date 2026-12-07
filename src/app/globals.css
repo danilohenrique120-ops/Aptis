@@ -287,6 +287,7 @@ textarea.bg-slate-50::placeholder {
 }
 
 .aptis-mode-dark #bacterial-gantt-root .fixed .bg-white,
+.aptis-mode-dark .bacterial-gantt-portal .fixed .bg-white,
 .aptis-mode-dark #advisory-root .fixed .bg-white:not(#printable-executive-report):not(#printable-executive-report *) {
   background: linear-gradient(
     150deg,
@@ -308,6 +309,9 @@ textarea.bg-slate-50::placeholder {
 .aptis-mode-dark #bacterial-gantt-root main .bg-slate-100\/70,
 .aptis-mode-dark #bacterial-gantt-root .fixed .bg-slate-50,
 .aptis-mode-dark #bacterial-gantt-root .fixed .bg-slate-50\/50,
+.aptis-mode-dark .bacterial-gantt-portal .fixed .bg-slate-50,
+.aptis-mode-dark .bacterial-gantt-portal .fixed .bg-slate-50\/50,
+.aptis-mode-dark .bacterial-gantt-portal .fixed .bg-slate-100,
 .aptis-mode-dark #advisory-root .advisory-body .bg-slate-50,
 .aptis-mode-dark #advisory-root .advisory-body .bg-slate-50\/70,
 .aptis-mode-dark #advisory-root .advisory-body .bg-slate-100,
@@ -325,6 +329,9 @@ textarea.bg-slate-50::placeholder {
 .aptis-mode-dark #bacterial-gantt-root main .border-slate-300,
 .aptis-mode-dark #bacterial-gantt-root .fixed .border-slate-100,
 .aptis-mode-dark #bacterial-gantt-root .fixed .border-slate-200,
+.aptis-mode-dark .bacterial-gantt-portal .fixed .border-slate-100,
+.aptis-mode-dark .bacterial-gantt-portal .fixed .border-slate-200,
+.aptis-mode-dark .bacterial-gantt-portal .fixed .border-slate-300,
 .aptis-mode-dark #advisory-root .advisory-body .border-slate-100,
 .aptis-mode-dark #advisory-root .advisory-body .border-slate-200,
 .aptis-mode-dark #advisory-root .advisory-body .border-slate-300,
@@ -339,6 +346,9 @@ textarea.bg-slate-50::placeholder {
 .aptis-mode-dark #bacterial-gantt-root .fixed .text-slate-900,
 .aptis-mode-dark #bacterial-gantt-root .fixed .text-slate-800,
 .aptis-mode-dark #bacterial-gantt-root .fixed .text-slate-700,
+.aptis-mode-dark .bacterial-gantt-portal .fixed .text-slate-900,
+.aptis-mode-dark .bacterial-gantt-portal .fixed .text-slate-800,
+.aptis-mode-dark .bacterial-gantt-portal .fixed .text-slate-700,
 .aptis-mode-dark #advisory-root .advisory-body .text-slate-900,
 .aptis-mode-dark #advisory-root .advisory-body .text-slate-800,
 .aptis-mode-dark #advisory-root .advisory-body .text-slate-700,
@@ -352,6 +362,8 @@ textarea.bg-slate-50::placeholder {
 .aptis-mode-dark #bacterial-gantt-root main .text-slate-500,
 .aptis-mode-dark #bacterial-gantt-root .fixed .text-slate-600,
 .aptis-mode-dark #bacterial-gantt-root .fixed .text-slate-500,
+.aptis-mode-dark .bacterial-gantt-portal .fixed .text-slate-600,
+.aptis-mode-dark .bacterial-gantt-portal .fixed .text-slate-500,
 .aptis-mode-dark #advisory-root .advisory-body .text-slate-600,
 .aptis-mode-dark #advisory-root .advisory-body .text-slate-500,
 .aptis-mode-dark #advisory-root .fixed .text-slate-600:not(#printable-executive-report *),
@@ -365,6 +377,9 @@ textarea.bg-slate-50::placeholder {
 .aptis-mode-dark #bacterial-gantt-root .fixed input:not([type="checkbox"]),
 .aptis-mode-dark #bacterial-gantt-root .fixed select,
 .aptis-mode-dark #bacterial-gantt-root .fixed textarea,
+.aptis-mode-dark .bacterial-gantt-portal .fixed input:not([type="checkbox"]),
+.aptis-mode-dark .bacterial-gantt-portal .fixed select,
+.aptis-mode-dark .bacterial-gantt-portal .fixed textarea,
 .aptis-mode-dark #advisory-root .advisory-body input:not([type="checkbox"]),
 .aptis-mode-dark #advisory-root .advisory-body select,
 .aptis-mode-dark #advisory-root .advisory-body textarea,
@@ -378,6 +393,7 @@ textarea.bg-slate-50::placeholder {
 
 .aptis-mode-dark #bacterial-gantt-root main select option,
 .aptis-mode-dark #bacterial-gantt-root .fixed select option,
+.aptis-mode-dark .bacterial-gantt-portal .fixed select option,
 .aptis-mode-dark #advisory-root .advisory-body select option,
 .aptis-mode-dark #advisory-root .fixed select option {
   background-color: #0f172a !important;

@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { ProductRecipe, Batch, Preventative, DeviationLog } from '../types';
-import { calculateProductionTimeline } from '../utils/timeline';
+import { ProductRecipe, Batch, Preventative, DeviationLog, ScaleType } from '../types';
+import { calculateProductionTimeline, assignStepOpNumbers } from '../utils/timeline';
 
 export const INITIAL_RECIPES: ProductRecipe[] = [
   {
@@ -90,25 +90,38 @@ export const INITIAL_PREVENTATIVES: Preventative[] = [
 // Helper to pre-calculate batches so they have consistent allocations
 export function getInitialBatches(): Batch[] {
   const batches: Batch[] = [];
+  const defaultSetups: Record<ScaleType, number> = {
+    'Erlenmeyer': 0,
+    'Balão': 0,
+    '100L': 4,
+    '500L': 6,
+    '3000_5000L': 8,
+    'Envase': 4
+  };
 
   // Batch 1: SOJA starting Week 23 (Monday, June 1, 2026)
   const batch1Id = 'batch-1';
   const recSoja = INITIAL_RECIPES[0];
-  const steps1 = calculateProductionTimeline(
-    recSoja,
-    '2026-06-01T08:00:00.000Z',
-    0, // transferInterval
-    [], // empty existing
-    INITIAL_PREVENTATIVES,
-    {
-      '0': 'erlen-r0',
-      '1': 'balao-r1',
-      '2': 'B02', // Avoid B01 since it has prevention
-      '3': 'B06',
-      '4': 'B11',
-      '5': 'quality'
-    },
-    batch1Id
+  const steps1 = assignStepOpNumbers(
+    calculateProductionTimeline(
+      recSoja,
+      '2026-06-01T08:00:00.000Z',
+      0,
+      [],
+      INITIAL_PREVENTATIVES,
+      {
+        '0': 'erlen-r0',
+        '1': 'balao-r1',
+        '2': 'B02',
+        '3': 'B06',
+        '4': 'B11',
+        '5': 'envase-m1'
+      },
+      batch1Id,
+      defaultSetups,
+      3
+    ),
+    'SOJ-1065697'
   );
   batches.push({
     id: batch1Id,
@@ -122,14 +135,19 @@ export function getInitialBatches(): Batch[] {
   // Batch 2: PREMIER starting June 3, 2026
   const batch2Id = 'batch-2';
   const recPremier = INITIAL_RECIPES[1];
-  const steps2 = calculateProductionTimeline(
-    recPremier,
-    '2026-06-03T12:00:00.000Z',
-    2, // 2h transfer interval
-    batches,
-    INITIAL_PREVENTATIVES,
-    {}, // auto locate
-    batch2Id
+  const steps2 = assignStepOpNumbers(
+    calculateProductionTimeline(
+      recPremier,
+      '2026-06-03T12:00:00.000Z',
+      2,
+      batches,
+      INITIAL_PREVENTATIVES,
+      {},
+      batch2Id,
+      defaultSetups,
+      3
+    ),
+    'PRM-1065698'
   );
   batches.push({
     id: batch2Id,
@@ -143,14 +161,19 @@ export function getInitialBatches(): Batch[] {
   // Batch 3: MILHO - POWER DRY starting June 5, 2026
   const batch3Id = 'batch-3';
   const recMilho = INITIAL_RECIPES[2];
-  const steps3 = calculateProductionTimeline(
-    recMilho,
-    '2026-06-05T08:00:00.000Z',
-    1,
-    batches,
-    INITIAL_PREVENTATIVES,
-    {},
-    batch3Id
+  const steps3 = assignStepOpNumbers(
+    calculateProductionTimeline(
+      recMilho,
+      '2026-06-05T08:00:00.000Z',
+      1,
+      batches,
+      INITIAL_PREVENTATIVES,
+      {},
+      batch3Id,
+      defaultSetups,
+      3
+    ),
+    'MLH-1065699'
   );
   batches.push({
     id: batch3Id,
@@ -163,14 +186,19 @@ export function getInitialBatches(): Batch[] {
 
   // Batch 4: SOJA 2nd wave starting June 7, 2026
   const batch4Id = 'batch-4';
-  const steps4 = calculateProductionTimeline(
-    recSoja,
-    '2026-06-07T06:00:00.000Z',
-    0,
-    batches,
-    INITIAL_PREVENTATIVES,
-    {},
-    batch4Id
+  const steps4 = assignStepOpNumbers(
+    calculateProductionTimeline(
+      recSoja,
+      '2026-06-07T06:00:00.000Z',
+      0,
+      batches,
+      INITIAL_PREVENTATIVES,
+      {},
+      batch4Id,
+      defaultSetups,
+      3
+    ),
+    'SOJ-1065700'
   );
   batches.push({
     id: batch4Id,

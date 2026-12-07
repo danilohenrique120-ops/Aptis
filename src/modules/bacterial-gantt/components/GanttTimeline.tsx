@@ -5,9 +5,22 @@
  */
 
 import React, { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { Batch, Preventative, ScaleType, Asset, getAssetsPool, normalizeAssetId, COLOR_OPTIONS, ProductRecipe, DeviationLog, ScheduledStep, PlanningErrorLog, FactoryScaleCounts } from '../types';
-import { formatFullDate, formatShortDate, getWeekNumber, areIntervalsOverlapping, assignStepOpNumbers, getInoculationDateForAnchoredScale, calculateProductionTimeline, getBatchYield } from '../utils/timeline';
-import { ChevronLeft, ChevronRight, Calendar, AlertTriangle, ShieldCheck, Trash2, Sliders, Info, Eye, Edit3, Check, Plus, Sparkles, Clock, X, BarChart3, Lock, Search } from 'lucide-react';
+import {
+  formatFullDate,
+  formatShortDate,
+  getWeekNumber,
+  assignStepOpNumbers,
+  getInoculationDateForAnchoredScale,
+  calculateProductionTimeline,
+  getBatchYield,
+  getCompatibleAssetsForScale,
+  getConclusiveStep,
+  getEffectiveSetupHours,
+  areScalesCompatible
+} from '../utils/timeline';
+import { ChevronLeft, ChevronRight, Calendar, AlertTriangle, Trash2, Sliders, Info, Eye, Edit3, Check, Sparkles, Clock, X, BarChart3, Search } from 'lucide-react';
 import { getSafeStorage, setSafeStorage } from '../utils/storage';
 
 export function isAssetMatch(targetAssetId: string, rowAssetId: string, envaseCount: number): boolean {
@@ -31,19 +44,30 @@ interface GanttTimelineProps {
   deviations?: DeviationLog[];
   planningErrors?: PlanningErrorLog[];
   onDeleteCampaignBatches?: (productId: string | 'all', monthIndex: number | 'all') => void;
+  focusDateRequest?: { dateIso: string; token: number } | null;
+  customScaleLabels?: Record<ScaleType, string>;
+  tintedGlass?: boolean;
 }
 
-// Visual category groupings for rows
-const CATEGORIES = [
-  { label: 'Erlenmeyer', scaleType: 'Erlenmeyer' },
-  { label: 'Balão', scaleType: 'Balão' },
-  { label: 'Tanques 100L', scaleType: '100L' },
-  { label: 'Tanques 500L', scaleType: '500L' },
-  { label: 'Tanques 3000L/5000L', scaleType: '3000_5000L' },
-  { label: 'Linha de Envase', scaleType: 'Envase', isLine: true }
-];
-
-function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDeletePreventative, onUpdateBatches, onAddDeviationLog, setupTimes, envaseLinesCount, scaleCounts, onUpdateScaleCount, customAssets, deviations = [], planningErrors = [], onDeleteCampaignBatches }: GanttTimelineProps) {
+function GanttTimeline({
+  batches,
+  preventatives,
+  recipes,
+  onDeleteBatch,
+  onDeletePreventative,
+  onUpdateBatches,
+  onAddDeviationLog,
+  setupTimes,
+  envaseLinesCount,
+  scaleCounts,
+  customAssets,
+  deviations = [],
+  planningErrors = [],
+  onDeleteCampaignBatches,
+  focusDateRequest = null,
+  customScaleLabels,
+  tintedGlass = true
+}: GanttTimelineProps) {
   const [visibleScales, setVisibleScales] = useState<Record<ScaleType, boolean>>(() => {
     const saved = getSafeStorage('pcp_gantt_visible_scales');
     if (saved) {
@@ -163,16 +187,37 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
   const isJumpingToTodayRef = useRef<boolean>(false);
   const isInitialMountRef = useRef<boolean>(false);
 
-  // Automatically focus on current day/time (AGORA) upon login/initial mount
+  // Automatically focus on current day/time (AGORA) upon initial mount unless a campaign jump request is present
   useEffect(() => {
     if (!isInitialMountRef.current) {
       isInitialMountRef.current = true;
-      isJumpingToTodayRef.current = true;
-      const today = new Date();
-      setActiveYear(today.getFullYear());
-      setActiveMonth(today.getMonth());
+      if (!focusDateRequest) {
+        isJumpingToTodayRef.current = true;
+        const today = new Date();
+        setActiveYear(today.getFullYear());
+        setActiveMonth(today.getMonth());
+      }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Respond to external campaign/batch focus requests from planner or BatchForm
+  useEffect(() => {
+    if (!focusDateRequest?.dateIso) return;
+    const target = new Date(focusDateRequest.dateIso);
+    if (isNaN(target.getTime())) return;
+
+    isJumpingToSearchRef.current = true;
+    setActiveYear(target.getFullYear());
+    setActiveMonth(target.getMonth());
+    setTimeout(() => {
+      scrollToDate(target, 'smooth');
+      setTimeout(() => {
+        isJumpingToSearchRef.current = false;
+      }, 450);
+    }, 120);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusDateRequest?.token]);
 
   // Month names in Portuguese for filtering
   const MONTHS_PT = [
@@ -326,16 +371,17 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
   const isAssetBusy = (assetId: string, startStr: string, endStr: string, ignoreBatchId: string, scaleType: ScaleType) => {
     const s = new Date(startStr).getTime();
     const e = new Date(endStr).getTime();
-    const setupMins = setupTimes[scaleType] || 0;
-    const eSetup = e + setupMins * 60 * 60 * 1000;
+    const setupHrs = getEffectiveSetupHours(setupTimes, scaleType);
+    const eSetup = e + setupHrs * 60 * 60 * 1000;
 
     const overlapBatch = batches.some(b => {
       if (b.id === ignoreBatchId) return false;
-      return b.steps.some(st => {
+      return b.steps.some((st, stIdx) => {
+        if (b.isContaminated && stIdx === b.contaminatedStepIndex) return false;
         if (normalizeAssetId(st.assetId, envaseLinesCount) !== assetId) return false;
         const s2 = new Date(st.startDateTime).getTime();
         const e2 = new Date(st.endDateTime).getTime();
-        const setup2 = setupTimes[st.scaleType] || 0;
+        const setup2 = getEffectiveSetupHours(setupTimes, st.scaleType);
         const e2Setup = e2 + setup2 * 60 * 60 * 1000;
         return s < e2Setup && s2 < eSetup;
       });
@@ -445,7 +491,11 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
           endDateTime: new Date(eTime).toISOString()
         };
       });
-      return { ...b, steps: updatedSteps };
+      return {
+        ...b,
+        startDateTime: stepIdx === 0 && updatedSteps[0] ? updatedSteps[0].startDateTime : b.startDateTime,
+        steps: updatedSteps
+      };
     });
 
     onUpdateBatches(updatedBatches);
@@ -472,7 +522,7 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
       return;
     }
 
-    const targetAsset = assetsList.find(a => a.id === swapAssetId);
+    const targetAsset = fullAssetsList.find(a => a.id === swapAssetId);
 
     const newLog: DeviationLog = {
       id: `dev-${Date.now()}`,
@@ -690,9 +740,13 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
 
     isJumpingToSearchRef.current = true;
 
-    // Ensure scale is visible if currently hidden
-    if (!visibleScales[match.step.scaleType]) {
-      setVisibleScales(prev => ({ ...prev, [match.step.scaleType]: true }));
+    // Ensure scale row is visible if currently hidden
+    const matchedAssetScale = fullAssetsList.find(
+      a => normalizeAssetId(a.id, envaseLinesCount) === normalizeAssetId(match.step.assetId, envaseLinesCount)
+    )?.scaleType || match.step.scaleType;
+
+    if (visibleScales[matchedAssetScale] === false) {
+      setVisibleScales(prev => ({ ...prev, [matchedAssetScale]: true }));
     }
 
     const stepDate = new Date(match.step.startDateTime);
@@ -769,8 +823,8 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
         if (b.isContaminated && sIdx === b.contaminatedStepIndex) return; // ignore contamination freeze
 
         const normAssetId = normalizeAssetId(st.assetId, envaseLinesCount);
-        const asset = assetsList.find(a => a.id === normAssetId);
-        const stepSetup = setupTimes[st.scaleType] || 0;
+        const asset = fullAssetsList.find(a => a.id === normAssetId);
+        const stepSetup = getEffectiveSetupHours(setupTimes, st.scaleType);
         const s1 = new Date(st.startDateTime).getTime();
         const e1 = new Date(st.endDateTime).getTime();
         const e1Setup = e1 + stepSetup * 60 * 60 * 1000;
@@ -783,11 +837,12 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
 
         const hasBatchOverlap = batches.some(ob => 
           ob.id !== b.id && 
-          ob.steps.some(ost => {
+          ob.steps.some((ost, ostIdx) => {
+            if (ob.isContaminated && ostIdx === ob.contaminatedStepIndex) return false;
             if (normalizeAssetId(ost.assetId, envaseLinesCount) !== normAssetId) return false;
             const s2 = new Date(ost.startDateTime).getTime();
             const e2 = new Date(ost.endDateTime).getTime();
-            const setup2 = setupTimes[ost.scaleType] || 0;
+            const setup2 = getEffectiveSetupHours(setupTimes, ost.scaleType);
             const e2Setup = e2 + setup2 * 60 * 60 * 1000;
             return s1 < e2Setup && s2 < e1Setup;
           })
@@ -804,7 +859,7 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
       });
     });
     return list;
-  }, [batches, preventatives, setupTimes, envaseLinesCount, assetsList]);
+  }, [batches, preventatives, setupTimes, envaseLinesCount, fullAssetsList]);
 
   // Dynamic suggestions for deviation reasons
   const delaySuggestions = Array.from(new Set([
@@ -865,9 +920,10 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
     return recipes.map(recipe => {
       const allProductBatches = batches.filter(b => b.productId === recipe.id);
       
-      // Filter batches belonging to activeYear
+      // Filter valid (non-contaminated) batches belonging to activeYear
       const yearBatches = allProductBatches.filter(b => {
-        const mainStep = b.steps.find(s => s.scaleType === 'Envase') || b.steps[0];
+        if (b.isContaminated) return false;
+        const mainStep = getConclusiveStep(b, recipe);
         if (!mainStep) return false;
         const d = new Date(mainStep.startDateTime);
         return d.getFullYear() === activeYear;
@@ -876,18 +932,23 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
       const totalAccumulatedBatchesCount = yearBatches.length;
       const totalAccumulatedVolumeLiters = yearBatches.reduce((acc, b) => acc + getBatchYield(b, recipe, customAssets || envaseLinesCount), 0);
 
-      // Batches whose Envase (or start) falls in the currently active month of activeYear
+      // Valid batches whose conclusive step falls in the currently active month of activeYear
       const monthBatches = activeMonth !== null
         ? yearBatches.filter(b => {
-            const envaseStep = b.steps.find(s => s.scaleType === 'Envase') || b.steps[b.steps.length - 1];
-            if (!envaseStep) return false;
-            const d = new Date(envaseStep.startDateTime);
+            const endStep = getConclusiveStep(b, recipe);
+            if (!endStep) return false;
+            const d = new Date(endStep.startDateTime);
             return d.getMonth() === activeMonth;
           })
         : yearBatches;
 
       const monthBatchesCount = monthBatches.length;
       const monthVolumeLiters = monthBatches.reduce((acc, b) => acc + getBatchYield(b, recipe, customAssets || envaseLinesCount), 0);
+
+      const anyBatchesInYear = allProductBatches.some(b => {
+        const s = b.steps[0];
+        return s && new Date(s.startDateTime).getFullYear() === activeYear;
+      });
 
       const productErrors = (planningErrors || []).filter(e => e.productId === recipe.id || e.productName === recipe.name);
       const unfeasibleErrorCount = productErrors.filter(e => !e.canBypass).length;
@@ -901,7 +962,7 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
         monthVolumeLiters,
         unfeasibleErrorCount,
         unfeasibleVolumeLiters,
-        hasActivity: totalAccumulatedBatchesCount > 0 || unfeasibleErrorCount > 0
+        hasActivity: totalAccumulatedBatchesCount > 0 || anyBatchesInYear || unfeasibleErrorCount > 0
       };
     }).filter(item => item.hasActivity || batches.length === 0);
   }, [recipes, batches, activeYear, activeMonth, customAssets, envaseLinesCount, planningErrors]);
@@ -928,7 +989,7 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
           </div>
 
           {/* View Mode Segment Switcher */}
-          <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-250 shrink-0">
+          <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0">
             <button
               type="button"
               onClick={() => handleSwitchViewMode('days')}
@@ -959,7 +1020,7 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
         {/* Navigation panel */}
         <div className="flex flex-wrap items-center gap-3 justify-end">
           {/* SEARCH BAR (Excel-like Localizador de Lote / OP) */}
-          <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-250 shrink-0 shadow-3xs">
+          <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0 shadow-2xs">
             <div className="relative flex items-center">
               <Search size={14} className="absolute left-2.5 text-slate-400 pointer-events-none" />
               <input
@@ -996,7 +1057,7 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
               {/* Quick Search Matches Dropdown Menu */}
               {searchQuery.trim() !== '' && showSearchDropdown && searchResults.length > 0 && (
                 <div className="absolute top-full left-0 mt-2 w-80 bg-white rounded-2xl border border-slate-200 shadow-2xl z-50 overflow-hidden animate-fadeIn">
-                  <div className="p-2.5 bg-slate-50 border-b border-slate-150 flex items-center justify-between text-[10px] font-extrabold text-slate-500 uppercase tracking-wider">
+                  <div className="p-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-[10px] font-extrabold text-slate-500 uppercase tracking-wider">
                     <span>Lotes Encontrados ({searchResults.length})</span>
                     <button onClick={() => setShowSearchDropdown(false)} className="hover:text-slate-800 cursor-pointer p-0.5">
                       <X size={12} />
@@ -1047,7 +1108,7 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
                     <button
                       type="button"
                       onClick={() => setShowSearchDropdown(!showSearchDropdown)}
-                      className="font-mono text-indigo-700 font-extrabold bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-150 whitespace-nowrap cursor-pointer hover:bg-indigo-100"
+                      className="font-mono text-indigo-700 font-extrabold bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-200 whitespace-nowrap cursor-pointer hover:bg-indigo-100"
                       title="Ver lista de resultados"
                     >
                       {currentMatchIndex + 1}/{searchResults.length}
@@ -1070,7 +1131,7 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
                     </button>
                   </>
                 ) : (
-                  <span className="text-rose-600 font-mono text-[10px] bg-rose-50 px-1.5 py-0.5 rounded border border-rose-150 whitespace-nowrap">
+                  <span className="text-rose-600 font-mono text-[10px] bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200 whitespace-nowrap">
                     0 resultados
                   </span>
                 )}
@@ -1084,7 +1145,7 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
             <button
               type="button"
               onClick={() => setZoomLevel(prev => Math.max(30, prev - 20))}
-              className="px-2 py-1 bg-slate-50 hover:bg-slate-150 text-slate-700 border border-slate-250 rounded text-xs font-bold transition-all cursor-pointer"
+              className="px-2 py-1 bg-slate-50 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded text-xs font-bold transition-all cursor-pointer"
               title="Diminuir Zoom"
             >
               - Zoom
@@ -1092,7 +1153,7 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
             <button
               type="button"
               onClick={() => setZoomLevel(prev => Math.min(250, prev + 20))}
-              className="px-2 py-1 bg-slate-50 hover:bg-slate-150 text-slate-700 border border-slate-250 rounded text-xs font-bold transition-all cursor-pointer"
+              className="px-2 py-1 bg-slate-50 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded text-xs font-bold transition-all cursor-pointer"
               title="Aumentar Zoom"
             >
               + Zoom
@@ -1102,7 +1163,7 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
           <div className="flex items-center gap-1">
             <button
               onClick={() => navigateTimeline('prev')}
-              className="p-2 bg-white border border-slate-250 hover:border-slate-400 text-slate-700 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer flex items-center justify-center shadow-2xs"
+              className="p-2 bg-white border border-slate-200 hover:border-slate-400 text-slate-700 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer flex items-center justify-center shadow-2xs"
               title={viewMode === 'weeks' ? "Voltar 2 semanas" : "Voltar 1 semana"}
             >
               <ChevronLeft size={15} />
@@ -1110,7 +1171,7 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
             
             <button
               onClick={handleScrollToToday}
-              className="px-3 py-2 bg-slate-50 hover:bg-slate-150 text-slate-700 border border-slate-250 hover:border-slate-400 rounded-lg text-xs font-bold font-mono transition-all cursor-pointer flex items-center gap-1 shadow-2xs"
+              className="px-3 py-2 bg-slate-50 hover:bg-slate-200 text-slate-700 border border-slate-200 hover:border-slate-400 rounded-lg text-xs font-bold font-mono transition-all cursor-pointer flex items-center gap-1 shadow-2xs"
               title="Ir para a data e hora atual no calendário"
             >
               📍 Hoje ({String(now.getDate()).padStart(2, '0')}/{String(now.getMonth() + 1).padStart(2, '0')})
@@ -1118,7 +1179,7 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
 
             <button
               onClick={() => navigateTimeline('next')}
-              className="p-2 bg-white border border-slate-250 hover:border-slate-400 text-slate-700 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer flex items-center justify-center shadow-2xs"
+              className="p-2 bg-white border border-slate-200 hover:border-slate-400 text-slate-700 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer flex items-center justify-center shadow-2xs"
               title={viewMode === 'weeks' ? "Avançar 2 semanas" : "Avançar 1 semana"}
             >
               <ChevronRight size={15} />
@@ -1126,14 +1187,14 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
           </div>
 
           {/* Multi-Year & Crop Season Selector */}
-          <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-250 shrink-0">
+          <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0">
             <span className="text-[10px] font-black uppercase text-slate-500 tracking-tight px-1 flex items-center gap-1">
               🌾 Safra / Ano:
             </span>
             <select
               value={activeYear}
               onChange={(e) => handleSelectYear(parseInt(e.target.value, 10))}
-              className="bg-white text-slate-900 font-mono font-extrabold text-xs px-2.5 py-1 rounded-lg border border-slate-300 focus:outline-none cursor-pointer shadow-3xs"
+              className="bg-white text-slate-900 font-mono font-extrabold text-xs px-2.5 py-1 rounded-lg border border-slate-300 focus:outline-none cursor-pointer shadow-2xs"
             >
               {availableYears.map(y => (
                 <option key={y} value={y}>
@@ -1151,7 +1212,7 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
             <button
               type="button"
               onClick={() => setShowCropSeasonsModal(true)}
-              className="px-2 py-1 bg-white hover:bg-slate-200 text-slate-700 font-bold text-[10px] rounded-lg border border-slate-250 transition-all cursor-pointer flex items-center gap-1 shadow-3xs"
+              className="px-2 py-1 bg-white hover:bg-slate-200 text-slate-700 font-bold text-[10px] rounded-lg border border-slate-200 transition-all cursor-pointer flex items-center gap-1 shadow-2xs"
               title="Ver comparativo plurianual entre Safras"
             >
               <BarChart3 size={12} className="text-indigo-600" />
@@ -1174,7 +1235,7 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
             return (
               <div 
                 key={recipe.id} 
-                className="flex items-center gap-2 px-2.5 py-1 bg-slate-50 border border-slate-200/80 rounded-lg text-slate-700 font-medium hover:border-slate-350 transition-all shadow-3xs"
+                className="flex items-center gap-2 px-2.5 py-1 bg-slate-50 border border-slate-200/80 rounded-lg text-slate-700 font-medium hover:border-slate-300 transition-all shadow-2xs"
               >
                 <span className={`w-2.5 h-2.5 rounded-full ${colorOb.bg} border ${colorOb.border} shrink-0`}></span>
                 <span className="font-bold text-slate-800">{recipe.name}:</span>
@@ -1257,7 +1318,7 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
           <div className="flex items-center gap-1.5">
             <span className="w-1.5 h-3 rounded bg-indigo-600 inline-block"></span>
             <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 font-mono">
-              Filtro por Mês (Ano 2026)
+              Filtro por Mês (Safra {activeYear})
             </span>
           </div>
           <span className="text-[9px] font-bold text-indigo-600 bg-indigo-50 px-2.5 py-0.5 rounded-full font-mono md:self-center self-start">
@@ -1269,8 +1330,6 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
           {MONTHS_PT.map((mName, mIdx) => {
             const stats = getMonthlyStats(mIdx);
             const isSelected = activeMonth === mIdx;
-            
-            // Highlight months that actually have batches or preventatives scheduled
             const hasActivity = stats.batchesCount > 0 || stats.prevCount > 0;
             
             return (
@@ -1280,9 +1339,9 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
                 onClick={() => handleSelectMonth(mIdx)}
                 className={`py-2 px-1 rounded-xl border transition-all text-center cursor-pointer flex flex-col justify-center items-center ${
                   isSelected
-                    ? 'bg-indigo-600 border-indigo-750 text-white shadow-md font-black scale-[1.03] -translate-y-0.5 ring-2 ring-indigo-200'
+                    ? 'bg-indigo-600 border-indigo-700 text-white shadow-md font-black scale-[1.03] -translate-y-0.5 ring-2 ring-indigo-200'
                     : hasActivity
-                    ? 'bg-indigo-50/40 hover:bg-indigo-50 border-indigo-150 text-indigo-900 font-semibold shadow-2xs'
+                    ? 'bg-indigo-50/40 hover:bg-indigo-50 border-indigo-200 text-indigo-900 font-semibold shadow-2xs'
                     : 'bg-slate-50/80 hover:bg-slate-100 border-slate-200 text-slate-500 font-medium'
                 }`}
               >
@@ -1307,12 +1366,19 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col" id="gantt-board">
         {/* Shaded legend and Filter scale bar */}
         <div className="flex flex-col xl:flex-row bg-slate-50 text-xs border-b border-slate-200 px-4 py-3 gap-3 xl:items-center justify-between select-none">
-          {/* Legend */}
+          {/* Dynamic Legend from Active Recipes */}
           <div className="flex flex-wrap items-center gap-3">
-            <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-full bg-blue-500 inline-block"></span> SOJA</span>
-            <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-full bg-emerald-500 inline-block"></span> PREMIER</span>
-            <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-full bg-amber-500 inline-block"></span> MILHO</span>
-            <span className="flex items-center gap-1"><span className="w-3 h-3 rounded-sm bg-black inline-block"></span> PREVENTIVAS</span>
+            {recipes.map(r => {
+              const colorOb = COLOR_OPTIONS.find(o => o.value === r.color) || COLOR_OPTIONS[0];
+              return (
+                <span key={r.id} className="flex items-center gap-1 font-semibold text-slate-700">
+                  <span className={`w-3 h-3 rounded-full ${colorOb.bg} inline-block`}></span> {r.name}
+                </span>
+              );
+            })}
+            <span className="flex items-center gap-1 font-semibold text-slate-700">
+              <span className="w-3 h-3 rounded-sm bg-stone-950 border border-amber-500/60 inline-block"></span> PREVENTIVAS
+            </span>
           </div>
 
           {/* Scale Filters & Row Customization */}
@@ -1325,13 +1391,14 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
               ...fullAssetsList.map(a => a.scaleType)
             ])).map((scale) => {
               const active = visibleScales[scale] !== false;
-              let label = scale === '3000_5000L' ? 'Tanques 5kL' : scale === 'Envase' ? 'Envase' : scale;
+              const customLabel = customScaleLabels?.[scale];
+              const label = customLabel || (scale === '3000_5000L' ? 'Tanques 3kL/5kL' : scale === 'Envase' ? 'Envase' : scale);
 
               let scaleBadgeColor = active ? 'bg-indigo-900 text-indigo-100 border-indigo-800' : 'bg-slate-100 text-slate-400 border-slate-200';
-              if (scale === 'Erlenmeyer') scaleBadgeColor = active ? 'bg-teal-900 text-teal-100 border-teal-850' : 'bg-slate-100 text-slate-400 border-slate-200';
-              else if (scale === 'Balão') scaleBadgeColor = active ? 'bg-sky-900 text-sky-100 border-sky-850' : 'bg-slate-100 text-slate-400 border-slate-200';
-              else if (scale === '100L') scaleBadgeColor = active ? 'bg-orange-950 text-orange-100 border-orange-850' : 'bg-slate-100 text-slate-400 border-slate-200';
-              else if (scale === '500L') scaleBadgeColor = active ? 'bg-amber-900 text-amber-100 border-amber-850' : 'bg-slate-100 text-slate-400 border-slate-200';
+              if (scale === 'Erlenmeyer') scaleBadgeColor = active ? 'bg-teal-900 text-teal-100 border-teal-800' : 'bg-slate-100 text-slate-400 border-slate-200';
+              else if (scale === 'Balão') scaleBadgeColor = active ? 'bg-sky-900 text-sky-100 border-sky-800' : 'bg-slate-100 text-slate-400 border-slate-200';
+              else if (scale === '100L') scaleBadgeColor = active ? 'bg-orange-950 text-orange-100 border-orange-800' : 'bg-slate-100 text-slate-400 border-slate-200';
+              else if (scale === '500L') scaleBadgeColor = active ? 'bg-amber-900 text-amber-100 border-amber-800' : 'bg-slate-100 text-slate-400 border-slate-200';
               else if (scale === '3000_5000L') scaleBadgeColor = active ? 'bg-purple-900 text-purple-100 border-purple-800' : 'bg-slate-100 text-slate-400 border-slate-200';
               else if (scale === 'Envase') scaleBadgeColor = active ? 'bg-rose-900 text-rose-100 border-rose-800' : 'bg-slate-100 text-slate-400 border-slate-200';
 
@@ -1371,22 +1438,22 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
                 let scaleBadgeColor = 'bg-slate-800 text-slate-400';
                 if (asset.scaleType === 'Erlenmeyer') scaleBadgeColor = 'bg-teal-900/40 text-teal-300 border-teal-800';
                 else if (asset.scaleType === 'Balão') scaleBadgeColor = 'bg-sky-900/40 text-sky-300 border-sky-800';
-                else if (asset.scaleType === '100L') scaleBadgeColor = 'bg-orange-900/40 text-orange-300 border-orange-850';
-                else if (asset.scaleType === '500L') scaleBadgeColor = 'bg-amber-900/40 text-amber-300 border-amber-850';
+                else if (asset.scaleType === '100L') scaleBadgeColor = 'bg-orange-900/40 text-orange-300 border-orange-800';
+                else if (asset.scaleType === '500L') scaleBadgeColor = 'bg-amber-900/40 text-amber-300 border-amber-800';
                 else if (asset.scaleType === '3000_5000L') scaleBadgeColor = 'bg-purple-900/40 text-purple-300 border-purple-800';
                 else if (asset.scaleType === 'Envase') scaleBadgeColor = 'bg-rose-900/40 text-rose-300 border-rose-800';
 
                 return (
                   <div
                     key={asset.id}
-                    className="h-12 px-3 flex flex-col justify-center bg-slate-900 text-xs hover:bg-slate-850 border-b border-slate-800/50"
+                    className="h-12 px-3 flex flex-col justify-center bg-slate-900 text-xs hover:bg-slate-800 border-b border-slate-800/50"
                   >
                     <div className="flex items-center justify-between gap-1">
                       <span className="font-bold text-slate-200 tracking-tight text-[11px] truncate" title={asset.name}>
                         {asset.name}
                       </span>
                       <span className={`px-1 rounded text-[9px] font-mono uppercase font-bold border ${scaleBadgeColor} shrink-0`}>
-                        {asset.scaleType === '3000_5000L' ? '5kL' : asset.scaleType === 'Envase' ? 'Env.' : asset.scaleType}
+                        {asset.scaleType === '3000_5000L' ? (asset.capacityLiters === 3000 ? '3kL' : '5kL') : asset.scaleType === 'Envase' ? 'Env.' : asset.scaleType}
                       </span>
                     </div>
                   </div>
@@ -1465,7 +1532,7 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
 
                    const borderClass = (viewMode === 'weeks' && isMonday) 
                      ? 'border-r-2 border-indigo-400/40' 
-                     : 'border-r border-slate-250/50';
+                     : 'border-r border-slate-200/60';
 
                   return (
                     <div
@@ -1545,7 +1612,7 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
                           <button
                             key={prev.id}
                             onClick={() => setSelectedBlock({ type: 'preventative', preventative: prev, asset })}
-                            className="absolute h-[34px] rounded bg-stone-950 text-amber-400 border border-stone-850 z-20 flex items-center justify-start px-2 py-0.5 hover:scale-[1.01] hover:shadow transition-transform text-left cursor-pointer overflow-hidden animate-pulse"
+                            className="absolute h-[34px] rounded bg-stone-950 text-amber-400 border border-stone-800 z-20 flex items-center justify-start px-2 py-0.5 hover:scale-[1.01] hover:shadow transition-transform text-left cursor-pointer overflow-hidden animate-pulse"
                             style={{
                               left: `${leftPx}px`,
                               width: `${widthPx}px`,
@@ -1584,7 +1651,7 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
                             const widthPx = durHours * hourWidth;
 
                             // Conflict check with setup times
-                            const stepSetup = setupTimes[step.scaleType] || 0;
+                            const stepSetup = getEffectiveSetupHours(setupTimes, step.scaleType);
                             const e1Setup = end.getTime() + stepSetup * 60 * 60 * 1000;
 
                             const hasPrevOverlap = preventatives.some(p => 
@@ -1595,11 +1662,12 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
 
                             const hasBatchOverlap = batches.some(b => 
                               b.id !== batch.id && 
-                              b.steps.some(st => {
+                              b.steps.some((st, stIdx) => {
+                                if (b.isContaminated && stIdx === b.contaminatedStepIndex) return false;
                                 if (normalizeAssetId(st.assetId, envaseLinesCount) !== normalizeAssetId(asset.id, envaseLinesCount)) return false;
                                 const s2 = new Date(st.startDateTime).getTime();
                                 const e2 = new Date(st.endDateTime).getTime();
-                                const setup2 = setupTimes[st.scaleType] || 0;
+                                const setup2 = getEffectiveSetupHours(setupTimes, st.scaleType);
                                 const e2Setup = e2 + setup2 * 60 * 60 * 1000;
                                 return start.getTime() < e2Setup && s2 < e1Setup;
                               })
@@ -1667,11 +1735,11 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
                                     [{step.durationHours}h] {batch.lotNumber} <span className="text-amber-300 font-extrabold ml-0.5">• {startTimeFormatted}</span>
                                   </span>
                                   {isHighlightedMatch ? (
-                                    <span className="text-[8px] bg-red-600 text-white font-mono font-black px-1.5 py-0.2 rounded-full flex items-center gap-0.5 shadow-md animate-pulse shrink-0 border border-white">
+                                    <span className="text-[8px] bg-red-600 text-white font-mono font-black px-1.5 py-0.5 rounded-full flex items-center gap-0.5 shadow-md animate-pulse shrink-0 border border-white">
                                       🔴 ENCONTRADO
                                     </span>
                                   ) : isStepContaminated ? (
-                                    <span className="text-[8px] bg-slate-950 text-rose-450 rounded font-bold px-1 select-none font-mono shrink-0">
+                                    <span className="text-[8px] bg-slate-950 text-rose-400 rounded font-bold px-1 select-none font-mono shrink-0">
                                       🚫 CONTAMINADO
                                     </span>
                                   ) : isStepColliding ? (
@@ -1679,7 +1747,7 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
                                       ⚠️ COLISÃO ATRASO
                                     </span>
                                   ) : displayConflict ? (
-                                    <span className="text-[9px] bg-rose-600 text-white rounded font-bold px-1 py-0.2 select-none shrink-0" title="CONFLITO DE AGENDAMENTO!">
+                                    <span className="text-[9px] bg-rose-600 text-white rounded font-bold px-1 py-0.5 select-none shrink-0" title="CONFLITO DE AGENDAMENTO!">
                                       ⚠️ CONFLITO
                                     </span>
                                   ) : null}
@@ -1692,7 +1760,7 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
                           }
 
                           // Render Setup Block right after the step ends, if setupTime > 0
-                          const setupTime = setupTimes[step.scaleType] || 0;
+                          const setupTime = getEffectiveSetupHours(setupTimes, step.scaleType);
                           if (setupTime > 0) {
                             const setupStart = end;
                             const setupEnd = new Date(setupStart.getTime() + setupTime * 60 * 60 * 1000);
@@ -1735,311 +1803,318 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
         </div>
       </div>
 
-      {/* INSPECIION OVERLAY PANEL MODAL / DETAIL DRAWER */}
-      {selectedBlock && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4" id="details-modal">
-          <div className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-lg w-full overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-            {/* Header */}
-            <div className={`px-6 py-4 border-b text-white flex justify-between items-center ${
-              selectedBlock.type === 'preventative' 
-                ? 'bg-stone-950' 
-                : (COLOR_OPTIONS.find(o => o.value === selectedBlock.product?.color)?.bg || 'bg-slate-900')
-            }`}>
-              <div>
-                <span className="text-[10px] font-black tracking-widest uppercase opacity-75">
-                  {selectedBlock.type === 'preventative' ? 'Janela de Bloqueio Físico' : 'Ficha de Produção - PCP'}
-                </span>
-                <h3 className="font-bold text-base">
-                  {selectedBlock.type === 'preventative' 
-                    ? selectedBlock.preventative?.description 
-                    : `${selectedBlock.batch?.lotNumber} - ${selectedBlock.product?.name}`
-                  }
-                </h3>
+      {/* INSPECTION OVERLAY PANEL MODAL / DETAIL DRAWER */}
+      {selectedBlock && typeof document !== 'undefined' && createPortal(
+        <div className={`bacterial-gantt-portal ${tintedGlass ? 'aptis-mode-dark' : 'aptis-mode-light'}`}>
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-[9999] p-4 font-sans" id="details-modal">
+            <div className="bg-white rounded-xl border border-slate-200 shadow-xl max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+              {/* Header */}
+              <div className={`px-6 py-4 border-b text-white flex justify-between items-center shrink-0 ${
+                selectedBlock.type === 'preventative' 
+                  ? 'bg-stone-950' 
+                  : (COLOR_OPTIONS.find(o => o.value === selectedBlock.product?.color)?.bg || 'bg-slate-900')
+              }`}>
+                <div>
+                  <span className="text-[10px] font-black tracking-widest uppercase opacity-75">
+                    {selectedBlock.type === 'preventative' ? 'Janela de Bloqueio Físico' : 'Ficha de Produção - PCP'}
+                  </span>
+                  <h3 className="font-bold text-base">
+                    {selectedBlock.type === 'preventative' 
+                      ? selectedBlock.preventative?.description 
+                      : `${selectedBlock.batch?.lotNumber} - ${selectedBlock.product?.name}`
+                    }
+                  </h3>
+                </div>
+                <button 
+                  onClick={() => setSelectedBlock(null)}
+                  className="text-white bg-white/10 hover:bg-white/20 rounded px-2 py-1 text-xs font-semibold cursor-pointer"
+                >
+                  Fechar
+                </button>
               </div>
-              <button 
-                onClick={() => setSelectedBlock(null)}
-                className="text-white bg-white/10 hover:bg-white/20 rounded px-2 py-1 text-xs font-semibold cursor-pointer"
-              >
-                Fechar
-              </button>
-            </div>
 
-            {/* Body */}
-            <div className="p-6 space-y-4 text-xs text-slate-705">
-              
-              {selectedBlock.type === 'batch-step' && selectedBlock.batch && selectedBlock.stepIndex !== undefined && (
-                <div className="space-y-4">
-                  
-                  {/* Process details */}
-                  <div className="grid grid-cols-2 gap-4 bg-slate-50 p-4 rounded-xl border border-slate-150">
-                    <div>
-                      <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest block">Lote O.P.</span>
-                      {isEditingLotNumber ? (
-                        <div className="flex items-center gap-1 mt-1">
-                          <input
-                            type="text"
-                            value={editedLotNumber}
-                            onChange={(e) => setEditedLotNumber(e.target.value)}
-                            className="px-2 py-1 bg-white border border-indigo-400 rounded font-mono font-bold text-xs text-slate-900 w-full focus:outline-hidden focus:ring-1 focus:ring-indigo-500"
-                            placeholder="Nova OP/Lote"
-                            autoFocus
-                          />
-                          <button
-                            type="button"
-                            onClick={handleSaveLotNumber}
-                            className="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[10px] font-bold transition-colors cursor-pointer shrink-0 flex items-center gap-0.5"
-                            title="Salvar novo número da OP"
-                          >
-                            <Check size={12} /> Salvar
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="flex items-center gap-2 mt-0.5">
-                          <span className="text-sm font-bold text-slate-800 font-mono">{selectedBlock.batch.lotNumber}</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditedLotNumber(selectedBlock.batch!.lotNumber);
-                              setIsEditingLotNumber(true);
-                            }}
-                            className="p-1 text-slate-400 hover:text-indigo-650 hover:bg-indigo-50 rounded transition-colors cursor-pointer"
-                            title="Editar número da Ordem de Produção (OP)"
-                          >
-                            <Edit3 size={13} />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                    <div>
-                      <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest block">Fórmula Ativa & Volume do Lote</span>
-                      <div className="flex items-center gap-1.5 mt-0.5">
-                        <span className="text-sm font-bold text-slate-800">{selectedBlock.product?.name}</span>
-                        <span className="text-xs font-mono font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded" title="Volume real gerado determinado pela capacidade do reator alocado">
-                          {getBatchYield(selectedBlock.batch, selectedBlock.product, envaseLinesCount).toLocaleString('pt-BR')} L
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Active step details */}
-                  <div className="space-y-3">
-                    <h4 className="font-bold text-slate-700 text-xs border-b border-slate-100 pb-1 uppercase tracking-wider">Status do Estágio Atual</h4>
+              {/* Body */}
+              <div className="p-6 space-y-4 text-xs text-slate-700 overflow-y-auto flex-1">
+                
+                {selectedBlock.type === 'batch-step' && selectedBlock.batch && selectedBlock.stepIndex !== undefined && (
+                  <div className="space-y-4">
                     
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 font-medium">
-                      <div className="bg-slate-50 p-3 rounded-lg border border-slate-150">
-                        <span className="text-[9px] uppercase font-bold text-slate-400 block">Equipamento / Instalação</span>
-                        <span className="font-bold text-slate-800 text-xs">{selectedBlock.asset?.name}</span>
-                      </div>
-
-                      <div className="bg-slate-50 p-3 rounded-lg border border-slate-150">
-                        <span className="text-[9px] uppercase font-bold text-slate-400 block">Duração Estimada</span>
-                        <span className="font-bold font-mono text-slate-800 text-xs">
-                          {selectedBlock.batch.steps[selectedBlock.stepIndex].durationHours} horas
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="bg-slate-50 p-3 rounded-lg border border-slate-150 grid grid-cols-2 gap-4">
+                    {/* Process details */}
+                    <div className="grid grid-cols-2 gap-4 bg-slate-50 p-4 rounded-xl border border-slate-200">
                       <div>
-                        <span className="text-[9px] uppercase font-bold text-slate-400 block">Horário Entrada / Inoculação</span>
-                        <span className="font-bold text-slate-800 text-[11px] font-mono">
-                          {formatFullDate(selectedBlock.batch.steps[selectedBlock.stepIndex].startDateTime)}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-[9px] uppercase font-bold text-slate-400 block">Horário Saída / Transferência</span>
-                        <span className="font-bold text-slate-800 text-[11px] font-mono">
-                          {formatFullDate(selectedBlock.batch.steps[selectedBlock.stepIndex].endDateTime)}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Complete recipe track mapping */}
-                  <div className="space-y-2">
-                    <h4 className="font-bold text-slate-700 text-xs border-b border-slate-100 pb-1 uppercase tracking-wider">Metas da Rota do Lote</h4>
-                    <div className="space-y-1.5 max-h-[140px] overflow-y-auto">
-                      {selectedBlock.batch.steps.map((st, i) => {
-                        const isCurrent = i === selectedBlock.stepIndex;
-                        const assetName = assetsList.find(a => a.id === normalizeAssetId(st.assetId, envaseLinesCount))?.name || 'N/A';
-
-                        return (
-                          <div
-                            key={i}
-                            className={`flex flex-col gap-1 p-2 rounded text-[10px] ${
-                              isCurrent 
-                                ? 'bg-slate-900 text-white font-bold shadow-xs' 
-                                : 'bg-slate-50 text-slate-700 border border-slate-200'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between">
-                              <span className="font-mono font-bold">Estágio {i + 1}: {st.scaleType}</span>
-                              <span className="font-bold">{assetName} ({st.durationHours}h)</span>
-                            </div>
-                            <div className="flex flex-wrap items-center justify-between font-mono text-[9px] border-t border-slate-200/40 pt-1 mt-0.5 gap-2">
-                              <span className={isCurrent ? "text-amber-300 font-extrabold" : "text-indigo-600 font-bold"}>
-                                OP Etapa: <strong>{st.opNumber || `${selectedBlock.batch?.lotNumber || ''}-${st.scaleType}`}</strong>
-                              </span>
-                              {st.parentOpNumber && (
-                                <span className={isCurrent ? "text-emerald-300 font-medium" : "text-slate-500 font-medium"} title="Ordem da etapa anterior consumida/empenhada nesta escala">
-                                  🔗 Consumiu: {st.parentOpNumber}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* GESTÃO DE DESVIOS E INTERVENÇÕES EM TEMPO REAL */}
-                  <div className="mt-4 border-t border-slate-200 pt-4 space-y-4">
-                    <h4 className="font-bold text-slate-800 text-xs uppercase tracking-wider flex items-center gap-1.5 bg-slate-50 p-2 rounded">
-                      <Sliders size={14} className="text-slate-600 animate-pulse" />
-                      Intervenções & Gestão de Desvios (PCP)
-                    </h4>
-
-                    {selectedBlock.batch.isContaminated ? (
-                      <div className="p-3 bg-slate-100 rounded-xl border border-slate-300 space-y-2 text-slate-700">
-                        <div className="flex items-center gap-1.5 text-rose-600 font-extrabold text-[10px] uppercase tracking-widest">
-                          🚫 Lote Interrompido por Contaminação
-                        </div>
-                        <p className="text-[10px] leading-relaxed">
-                          Este lote foi congelado no estágio <span className="font-bold">{selectedBlock.batch.steps[selectedBlock.batch.contaminatedStepIndex ?? 0]?.scaleType}</span>.
-                        </p>
-                        <div className="text-[9px] font-mono bg-slate-200/50 p-2 rounded leading-normal border border-slate-250">
-                          <strong>Motivo:</strong> {selectedBlock.batch.contaminationReason}<br />
-                          <strong>Observações:</strong> {selectedBlock.batch.contaminationNotes}
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="space-y-3">
-                        <div className="flex gap-1.5 justify-center border-b border-slate-100 pb-3 font-mono">
-                          <button 
-                            type="button"
-                            onClick={() => setDeviationMode(deviationMode === 'delay' ? 'none' : 'delay')}
-                            className={`flex-1 px-2.5 py-2 rounded-lg font-bold text-[9px] uppercase border transition-all cursor-pointer ${
-                              deviationMode === 'delay' 
-                                ? 'bg-amber-500 text-slate-950 border-amber-650 shadow-sm' 
-                                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                            }`}
-                          >
-                            ⏱️ Ajustar Horário
-                          </button>
-                          <button 
-                            type="button"
-                            onClick={() => setDeviationMode(deviationMode === 'route-swap' ? 'none' : 'route-swap')}
-                            className={`flex-1 px-2.5 py-2 rounded-lg font-bold text-[9px] uppercase border transition-all cursor-pointer ${
-                              deviationMode === 'route-swap' 
-                                ? 'bg-indigo-600 text-white border-indigo-750 shadow-sm' 
-                                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                            }`}
-                          >
-                            🔀 Trocar Vaso
-                          </button>
-                          <button 
-                            type="button"
-                            onClick={() => setDeviationMode(deviationMode === 'contamination' ? 'none' : 'contamination')}
-                            className={`flex-1 px-2.5 py-2 rounded-lg font-bold text-[9px] uppercase border transition-all cursor-pointer ${
-                              deviationMode === 'contamination' 
-                                ? 'bg-rose-600 text-white border-rose-700 shadow-sm' 
-                                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                            }`}
-                          >
-                            ☣️ Contaminar
-                          </button>
-                        </div>
-
-                        {deviationMode === 'delay' && (
-                          <div className="space-y-3 p-3.5 bg-amber-50/50 rounded-xl border border-amber-250 text-xs animate-fadeIn">
-                            <span className="font-extrabold text-amber-850 uppercase text-[9px] tracking-wide block">⏱️ Ajustar Horário / Registrar Atraso</span>
-                            
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                              <div>
-                                <label className="text-[9px] font-bold text-slate-500 uppercase tracking-tight block">Novo Início da Etapa</label>
-                                <input 
-                                  type="datetime-local"
-                                  value={delayInputStart}
-                                  onChange={(e) => {
-                                    setDelayInputStart(e.target.value);
-                                    // calculate hours difference to sync hours input
-                                    const orig = new Date(selectedBlock.batch!.steps[selectedBlock.stepIndex!].startDateTime).getTime();
-                                    const next = new Date(e.target.value).getTime();
-                                    setDelayHoursSecas(Number(((next - orig) / (1000 * 60 * 60)).toFixed(1)));
-                                  }}
-                                  className="w-full mt-1 px-2 py-1 bg-white border border-slate-300 rounded font-mono font-bold text-slate-800"
-                                />
-                              </div>
-                              <div>
-                                <label className="text-[9px] font-bold text-slate-500 uppercase tracking-tight block">Somar/Subtrair Horas (Secas)</label>
-                                <input 
-                                  type="number"
-                                  step="0.5"
-                                  value={delayHoursSecas}
-                                  onChange={(e) => {
-                                    const val = parseFloat(e.target.value) || 0;
-                                    setDelayHoursSecas(val);
-                                    const orig = new Date(selectedBlock.batch!.steps[selectedBlock.stepIndex!].startDateTime);
-                                    const next = new Date(orig.getTime() + val * 60 * 60 * 1000);
-                                    setDelayInputStart(formatToDateTimeInput(next));
-                                  }}
-                                  className="w-full mt-1 px-2 py-1 bg-white border border-slate-300 rounded font-mono font-bold text-center text-slate-800"
-                                />
-                              </div>
-                            </div>
-
-                            <div>
-                              <label className="text-[9px] font-bold text-slate-500 uppercase tracking-tight block">Motivo Principal do Desvio</label>
-                              <input 
-                                type="text"
-                                list="suggested-reasons-delay"
-                                value={deviationReason}
-                                onChange={(e) => setDeviationReason(e.target.value)}
-                                placeholder="Digite ou selecione o motivo do desvio..."
-                                className="w-full mt-1 px-3 py-1.5 bg-white border border-slate-300 rounded font-semibold text-slate-700 focus:outline-hidden focus:ring-1 focus:ring-amber-500 focus:border-amber-500"
-                              />
-                              <datalist id="suggested-reasons-delay">
-                                {delaySuggestions.map((sug, idx) => (
-                                  <option key={idx} value={sug} />
-                                ))}
-                              </datalist>
-                            </div>
-
-                            <div>
-                              <label className="text-[9px] font-bold text-slate-500 uppercase tracking-tight block">Notas Explicativas / Justificativa</label>
-                              <textarea
-                                value={deviationNotes}
-                                onChange={(e) => setDeviationNotes(e.target.value)}
-                                placeholder="Descreva os detalhes da alteração (campo obrigatório)..."
-                                className="w-full mt-1 px-2.5 py-1.5 bg-white border border-slate-300 rounded min-h-16 text-slate-700"
-                              />
-                            </div>
-
+                        <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest block">Lote O.P.</span>
+                        {isEditingLotNumber ? (
+                          <div className="flex items-center gap-1 mt-1">
+                            <input
+                              type="text"
+                              value={editedLotNumber}
+                              onChange={(e) => setEditedLotNumber(e.target.value)}
+                              className="px-2 py-1 bg-white border border-indigo-400 rounded font-mono font-bold text-xs text-slate-900 w-full focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                              placeholder="Nova OP/Lote"
+                              autoFocus
+                            />
                             <button
                               type="button"
-                              onClick={handleApplyDelay}
-                              disabled={!deviationReason || !deviationNotes.trim()}
-                              className="w-full bg-amber-500 hover:bg-amber-600 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-bold py-2 rounded-lg text-xs transition-colors cursor-pointer"
+                              onClick={handleSaveLotNumber}
+                              className="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[10px] font-bold transition-colors cursor-pointer shrink-0 flex items-center gap-0.5"
+                              title="Salvar novo número da OP"
                             >
-                              Aplicar Deslocamento (+ Efeito Cascata)
+                              <Check size={12} /> Salvar
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2 mt-0.5">
+                            <span className="text-sm font-bold text-slate-800 font-mono">{selectedBlock.batch.lotNumber}</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditedLotNumber(selectedBlock.batch!.lotNumber);
+                                setIsEditingLotNumber(true);
+                              }}
+                              className="p-1 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded transition-colors cursor-pointer"
+                              title="Editar número da Ordem de Produção (OP)"
+                            >
+                              <Edit3 size={13} />
                             </button>
                           </div>
                         )}
+                      </div>
+                      <div>
+                        <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest block">Fórmula Ativa & Volume do Lote</span>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                          <span className="text-sm font-bold text-slate-800">{selectedBlock.product?.name}</span>
+                          {selectedBlock.batch.isContaminated ? (
+                            <span className="text-[10px] font-mono font-bold text-rose-700 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded">
+                              0 L (Contaminado)
+                            </span>
+                          ) : (
+                            <span className="text-xs font-mono font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded" title="Volume real gerado determinado pela capacidade do reator alocado">
+                              {getBatchYield(selectedBlock.batch, selectedBlock.product, customAssets || envaseLinesCount).toLocaleString('pt-BR')} L
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
 
-                        {deviationMode === 'route-swap' && (
-                          <div className="space-y-3 p-3.5 bg-indigo-50/50 rounded-xl border border-indigo-250 text-xs animate-fadeIn">
-                            <span className="font-extrabold text-indigo-850 uppercase text-[9px] tracking-wide block">🔀 Troca de Rota / Realocação de Vaso</span>
+                    {/* Active step details */}
+                    <div className="space-y-3">
+                      <h4 className="font-bold text-slate-700 text-xs border-b border-slate-100 pb-1 uppercase tracking-wider">Status do Estágio Atual</h4>
+                      
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 font-medium">
+                        <div className="bg-slate-50 p-3 rounded-lg border border-slate-200">
+                          <span className="text-[9px] uppercase font-bold text-slate-400 block">Equipamento / Instalação</span>
+                          <span className="font-bold text-slate-800 text-xs">{selectedBlock.asset?.name}</span>
+                        </div>
 
-                            <div>
-                              <label className="text-[9px] font-bold text-slate-500 uppercase tracking-tight block">Escolha Novo Equipamento Compatível ({selectedBlock.batch.steps[selectedBlock.stepIndex].scaleType})</label>
-                              <select 
-                                value={swapAssetId}
-                                onChange={(e) => setSwapAssetId(e.target.value)}
-                                className="w-full mt-1 px-2 py-1.5 bg-white border border-slate-300 rounded font-semibold text-slate-700 cursor-pointer font-mono"
+                        <div className="bg-slate-50 p-3 rounded-lg border border-slate-200">
+                          <span className="text-[9px] uppercase font-bold text-slate-400 block">Duração Estimada</span>
+                          <span className="font-bold font-mono text-slate-800 text-xs">
+                            {selectedBlock.batch.steps[selectedBlock.stepIndex].durationHours} horas
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 grid grid-cols-2 gap-4">
+                        <div>
+                          <span className="text-[9px] uppercase font-bold text-slate-400 block">Horário Entrada / Inoculação</span>
+                          <span className="font-bold text-slate-800 text-[11px] font-mono">
+                            {formatFullDate(selectedBlock.batch.steps[selectedBlock.stepIndex].startDateTime)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[9px] uppercase font-bold text-slate-400 block">Horário Saída / Transferência</span>
+                          <span className="font-bold text-slate-800 text-[11px] font-mono">
+                            {formatFullDate(selectedBlock.batch.steps[selectedBlock.stepIndex].endDateTime)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Complete recipe track mapping */}
+                    <div className="space-y-2">
+                      <h4 className="font-bold text-slate-700 text-xs border-b border-slate-100 pb-1 uppercase tracking-wider">Metas da Rota do Lote</h4>
+                      <div className="space-y-1.5 max-h-[140px] overflow-y-auto">
+                        {selectedBlock.batch.steps.map((st, i) => {
+                          const isCurrent = i === selectedBlock.stepIndex;
+                          const assetName = fullAssetsList.find(a => a.id === normalizeAssetId(st.assetId, envaseLinesCount))?.name || st.assetId || 'N/A';
+
+                          return (
+                            <div
+                              key={i}
+                              className={`flex flex-col gap-1 p-2 rounded text-[10px] ${
+                                isCurrent 
+                                  ? 'bg-slate-900 text-white font-bold shadow-xs' 
+                                  : 'bg-slate-50 text-slate-700 border border-slate-200'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between">
+                                <span className="font-mono font-bold">Estágio {i + 1}: {st.scaleType}</span>
+                                <span className="font-bold">{assetName} ({st.durationHours}h)</span>
+                              </div>
+                              <div className="flex flex-wrap items-center justify-between font-mono text-[9px] border-t border-slate-200/40 pt-1 mt-0.5 gap-2">
+                                <span className={isCurrent ? "text-amber-300 font-extrabold" : "text-indigo-600 font-bold"}>
+                                  OP Etapa: <strong>{st.opNumber || `${selectedBlock.batch?.lotNumber || ''}-${st.scaleType}`}</strong>
+                                </span>
+                                {st.parentOpNumber && (
+                                  <span className={isCurrent ? "text-emerald-300 font-medium" : "text-slate-500 font-medium"} title="Ordem da etapa anterior consumida/empenhada nesta escala">
+                                    🔗 Consumiu: {st.parentOpNumber}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* GESTÃO DE DESVIOS E INTERVENÇÕES EM TEMPO REAL */}
+                    <div className="mt-4 border-t border-slate-200 pt-4 space-y-4">
+                      <h4 className="font-bold text-slate-800 text-xs uppercase tracking-wider flex items-center gap-1.5 bg-slate-50 p-2 rounded">
+                        <Sliders size={14} className="text-slate-600 animate-pulse" />
+                        Intervenções & Gestão de Desvios (PCP)
+                      </h4>
+
+                      {selectedBlock.batch.isContaminated ? (
+                        <div className="p-3 bg-slate-100 rounded-xl border border-slate-300 space-y-2 text-slate-700">
+                          <div className="flex items-center gap-1.5 text-rose-600 font-extrabold text-[10px] uppercase tracking-widest">
+                            🚫 Lote Interrompido por Contaminação
+                          </div>
+                          <p className="text-[10px] leading-relaxed">
+                            Este lote foi congelado no estágio <span className="font-bold">{selectedBlock.batch.steps[selectedBlock.batch.contaminatedStepIndex ?? 0]?.scaleType}</span>.
+                          </p>
+                          <div className="text-[9px] font-mono bg-slate-200/50 p-2 rounded leading-normal border border-slate-200">
+                            <strong>Motivo:</strong> {selectedBlock.batch.contaminationReason}<br />
+                            <strong>Observações:</strong> {selectedBlock.batch.contaminationNotes}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="space-y-3">
+                          <div className="flex gap-1.5 justify-center border-b border-slate-100 pb-3 font-mono">
+                            <button 
+                              type="button"
+                              onClick={() => setDeviationMode(deviationMode === 'delay' ? 'none' : 'delay')}
+                              className={`flex-1 px-2.5 py-2 rounded-lg font-bold text-[9px] uppercase border transition-all cursor-pointer ${
+                                deviationMode === 'delay' 
+                                  ? 'bg-amber-500 text-slate-950 border-amber-600 shadow-sm' 
+                                  : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              ⏱️ Ajustar Horário
+                            </button>
+                            <button 
+                              type="button"
+                              onClick={() => setDeviationMode(deviationMode === 'route-swap' ? 'none' : 'route-swap')}
+                              className={`flex-1 px-2.5 py-2 rounded-lg font-bold text-[9px] uppercase border transition-all cursor-pointer ${
+                                deviationMode === 'route-swap' 
+                                  ? 'bg-indigo-600 text-white border-indigo-700 shadow-sm' 
+                                  : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              🔀 Trocar Vaso
+                            </button>
+                            <button 
+                              type="button"
+                              onClick={() => setDeviationMode(deviationMode === 'contamination' ? 'none' : 'contamination')}
+                              className={`flex-1 px-2.5 py-2 rounded-lg font-bold text-[9px] uppercase border transition-all cursor-pointer ${
+                                deviationMode === 'contamination' 
+                                  ? 'bg-rose-600 text-white border-rose-700 shadow-sm' 
+                                  : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              ☣️ Contaminar
+                            </button>
+                          </div>
+
+                          {deviationMode === 'delay' && (
+                            <div className="space-y-3 p-3.5 bg-amber-50/50 rounded-xl border border-amber-200 text-xs animate-fadeIn">
+                              <span className="font-extrabold text-amber-800 uppercase text-[9px] tracking-wide block">⏱️ Ajustar Horário / Registrar Atraso</span>
+                              
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                  <label className="text-[9px] font-bold text-slate-500 uppercase tracking-tight block">Novo Início da Etapa</label>
+                                  <input 
+                                    type="datetime-local"
+                                    value={delayInputStart}
+                                    onChange={(e) => {
+                                      setDelayInputStart(e.target.value);
+                                      const orig = new Date(selectedBlock.batch!.steps[selectedBlock.stepIndex!].startDateTime).getTime();
+                                      const next = new Date(e.target.value).getTime();
+                                      setDelayHoursSecas(Number(((next - orig) / (1000 * 60 * 60)).toFixed(1)));
+                                    }}
+                                    className="w-full mt-1 px-2 py-1 bg-white border border-slate-300 rounded font-mono font-bold text-slate-800"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="text-[9px] font-bold text-slate-500 uppercase tracking-tight block">Somar/Subtrair Horas (Secas)</label>
+                                  <input 
+                                    type="number"
+                                    step="0.5"
+                                    value={delayHoursSecas}
+                                    onChange={(e) => {
+                                      const val = parseFloat(e.target.value) || 0;
+                                      setDelayHoursSecas(val);
+                                      const orig = new Date(selectedBlock.batch!.steps[selectedBlock.stepIndex!].startDateTime);
+                                      const next = new Date(orig.getTime() + val * 60 * 60 * 1000);
+                                      setDelayInputStart(formatToDateTimeInput(next));
+                                    }}
+                                    className="w-full mt-1 px-2 py-1 bg-white border border-slate-300 rounded font-mono font-bold text-center text-slate-800"
+                                  />
+                                </div>
+                              </div>
+
+                              <div>
+                                <label className="text-[9px] font-bold text-slate-500 uppercase tracking-tight block">Motivo Principal do Desvio</label>
+                                <input 
+                                  type="text"
+                                  list="suggested-reasons-delay"
+                                  value={deviationReason}
+                                  onChange={(e) => setDeviationReason(e.target.value)}
+                                  placeholder="Digite ou selecione o motivo do desvio..."
+                                  className="w-full mt-1 px-3 py-1.5 bg-white border border-slate-300 rounded font-semibold text-slate-700 focus:outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500"
+                                />
+                                <datalist id="suggested-reasons-delay">
+                                  {delaySuggestions.map((sug, idx) => (
+                                    <option key={idx} value={sug} />
+                                  ))}
+                                </datalist>
+                              </div>
+
+                              <div>
+                                <label className="text-[9px] font-bold text-slate-500 uppercase tracking-tight block">Notas Explicativas / Justificativa</label>
+                                <textarea
+                                  value={deviationNotes}
+                                  onChange={(e) => setDeviationNotes(e.target.value)}
+                                  placeholder="Descreva os detalhes da alteração (campo obrigatório)..."
+                                  className="w-full mt-1 px-2.5 py-1.5 bg-white border border-slate-300 rounded min-h-16 text-slate-700"
+                                />
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={handleApplyDelay}
+                                disabled={!deviationReason || !deviationNotes.trim()}
+                                className="w-full bg-amber-500 hover:bg-amber-600 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-bold py-2 rounded-lg text-xs transition-colors cursor-pointer"
                               >
-                                {assetsList
-                                  .filter(a => a.scaleType === selectedBlock.batch!.steps[selectedBlock.stepIndex!].scaleType)
-                                  .map(a => {
+                                Aplicar Deslocamento (+ Efeito Cascata)
+                              </button>
+                            </div>
+                          )}
+
+                          {deviationMode === 'route-swap' && (
+                            <div className="space-y-3 p-3.5 bg-indigo-50/50 rounded-xl border border-indigo-200 text-xs animate-fadeIn">
+                              <span className="font-extrabold text-indigo-900 uppercase text-[9px] tracking-wide block">🔀 Troca de Rota / Realocação de Vaso</span>
+
+                              <div>
+                                <label className="text-[9px] font-bold text-slate-500 uppercase tracking-tight block">Escolha Novo Equipamento Compatível ({selectedBlock.batch.steps[selectedBlock.stepIndex].scaleType})</label>
+                                <select 
+                                  value={swapAssetId}
+                                  onChange={(e) => setSwapAssetId(e.target.value)}
+                                  className="w-full mt-1 px-2 py-1.5 bg-white border border-slate-300 rounded font-semibold text-slate-700 cursor-pointer font-mono"
+                                >
+                                  {getCompatibleAssetsForScale(
+                                    fullAssetsList,
+                                    selectedBlock.batch!.steps[selectedBlock.stepIndex!].scaleType
+                                  ).map(a => {
                                     const overlap = isAssetBusy(
                                       a.id, 
                                       selectedBlock.batch!.steps[selectedBlock.stepIndex!].startDateTime, 
@@ -2052,174 +2127,175 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
                                         {a.name} {overlap ? '⚠️ (OCUPADO)' : '✅ (DISPONÍVEL)'}
                                       </option>
                                     );
-                                  })
-                                }
-                              </select>
+                                  })}
+                                </select>
+                              </div>
+
+                              <div>
+                                <label className="text-[9px] font-bold text-slate-500 uppercase tracking-tight block">Motivo Principal da Alteração</label>
+                                <input 
+                                  type="text"
+                                  list="suggested-reasons-swap"
+                                  value={deviationReason}
+                                  onChange={(e) => setDeviationReason(e.target.value)}
+                                  placeholder="Digite ou selecione o motivo da troca de ativo..."
+                                  className="w-full mt-1 px-3 py-1.5 bg-white border border-slate-300 rounded font-semibold text-slate-700 focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500"
+                                />
+                                <datalist id="suggested-reasons-swap">
+                                  {swapSuggestions.map((sug, idx) => (
+                                    <option key={idx} value={sug} />
+                                  ))}
+                                </datalist>
+                              </div>
+
+                              <div>
+                                <label className="text-[9px] font-bold text-slate-500 uppercase tracking-tight block">Notas Explicativas / Justificativa</label>
+                                <textarea
+                                  value={deviationNotes}
+                                  onChange={(e) => setDeviationNotes(e.target.value)}
+                                  placeholder="Insira o motivo operacional da mudança de ativo..."
+                                  className="w-full mt-1 px-2.5 py-1.5 bg-white border border-slate-300 rounded min-h-16 text-slate-700"
+                                />
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={handleApplyRouteSwap}
+                                disabled={!deviationReason || !deviationNotes.trim()}
+                                className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold py-2 rounded-lg text-xs transition-colors cursor-pointer"
+                              >
+                                Confirmar Troca de Rota Operacional
+                              </button>
                             </div>
+                          )}
 
-                            <div>
-                              <label className="text-[9px] font-bold text-slate-500 uppercase tracking-tight block">Motivo Principal da Alteração</label>
-                              <input 
-                                type="text"
-                                list="suggested-reasons-swap"
-                                value={deviationReason}
-                                onChange={(e) => setDeviationReason(e.target.value)}
-                                placeholder="Digite ou selecione o motivo da troca de ativo..."
-                                className="w-full mt-1 px-3 py-1.5 bg-white border border-slate-300 rounded font-semibold text-slate-700 focus:outline-hidden focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500"
-                              />
-                              <datalist id="suggested-reasons-swap">
-                                {swapSuggestions.map((sug, idx) => (
-                                  <option key={idx} value={sug} />
-                                ))}
-                              </datalist>
+                          {deviationMode === 'contamination' && (
+                            <div className="space-y-3 p-3.5 bg-rose-50/70 rounded-xl border border-rose-200 text-xs animate-fadeIn text-slate-800">
+                              <span className="font-extrabold text-rose-900 uppercase text-[9px] tracking-wide block">☣️ Declarar Contaminação do Lote</span>
+                              <p className="text-[10px] text-rose-600 leading-relaxed font-semibold">
+                                Atenção: Ao registrar contaminação, este lote será <strong className="text-rose-700">congelado definitivamente no estágio atual</strong>. Todas as etapas posteriores agendadas em reatores/envase serão deletadas imediatamente, abrindo espaço para novos agendamentos da planta!
+                              </p>
+
+                              <div>
+                                <label className="text-[9px] font-bold text-slate-500 uppercase tracking-tight block">Origem da Contaminação</label>
+                                <input 
+                                  type="text"
+                                  list="suggested-reasons-contamination"
+                                  value={deviationReason}
+                                  onChange={(e) => setDeviationReason(e.target.value)}
+                                  placeholder="Digite ou selecione a causa..."
+                                  className="w-full mt-1 px-3 py-1.5 bg-white border border-slate-300 rounded font-semibold text-slate-700 focus:outline-none focus:ring-1 focus:ring-rose-500 focus:border-rose-500"
+                                />
+                                <datalist id="suggested-reasons-contamination">
+                                  {contaminationSuggestions.map((sug, idx) => (
+                                    <option key={idx} value={sug} />
+                                  ))}
+                                </datalist>
+                              </div>
+
+                              <div>
+                                <label className="text-[9px] font-bold text-slate-500 uppercase tracking-tight block">Estudo de Causa / Anotações</label>
+                                <textarea
+                                  value={deviationNotes}
+                                  onChange={(e) => setDeviationNotes(e.target.value)}
+                                  placeholder="Ações corretivas emergenciais e detalhes..."
+                                  className="w-full mt-1 px-2.5 py-1.5 bg-white border border-slate-300 rounded min-h-16 text-slate-700"
+                                />
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={handleApplyContamination}
+                                disabled={!deviationReason || !deviationNotes.trim()}
+                                className="w-full bg-rose-600 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold py-2 rounded-lg text-xs transition-colors cursor-pointer"
+                              >
+                                Interromper e Declarar Contaminação ☣️
+                              </button>
                             </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
 
-                            <div>
-                              <label className="text-[9px] font-bold text-slate-500 uppercase tracking-tight block">Notas Explicativas / Justificativa</label>
-                              <textarea
-                                value={deviationNotes}
-                                onChange={(e) => setDeviationNotes(e.target.value)}
-                                placeholder="Insira o motivo operacional da mudança de ativo..."
-                                className="w-full mt-1 px-2.5 py-1.5 bg-white border border-slate-300 rounded min-h-16 text-slate-700"
-                              />
-                            </div>
+                    {/* Actions inside modal */}
+                    <div className="pt-4 border-t border-slate-200 flex justify-between items-center gap-2">
+                      <span className="text-[9px] text-slate-400 font-bold font-mono">
+                        Ref: {selectedBlock.batch.id.slice(0, 8)}
+                      </span>
+                      <button
+                        onClick={() => {
+                          if (confirm(`Deseja realmente apagar e desprogramar o lote completo ${selectedBlock.batch?.lotNumber}?`)) {
+                            onDeleteBatch(selectedBlock.batch?.id || '');
+                            setSelectedBlock(null);
+                          }
+                        }}
+                        className="flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-100 rounded-lg text-[11px] font-bold transition-colors cursor-pointer"
+                      >
+                        <Trash2 size={12} /> Desprogramar Lote Completo
+                      </button>
+                    </div>
+                  </div>
+                )}
 
-                            <button
-                              type="button"
-                              onClick={handleApplyRouteSwap}
-                              disabled={!deviationReason || !deviationNotes.trim()}
-                              className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold py-2 rounded-lg text-xs transition-colors cursor-pointer"
-                            >
-                              Confirmar Troca de Rota Operacional
-                            </button>
-                          </div>
-                        )}
-
-                        {deviationMode === 'contamination' && (
-                          <div className="space-y-3 p-3.5 bg-rose-50/70 rounded-xl border border-rose-250 text-xs animate-fadeIn text-slate-800">
-                            <span className="font-extrabold text-rose-850 uppercase text-[9px] tracking-wide block">☣️ Declarar Contaminação do Lote</span>
-                            <p className="text-[10px] text-rose-600 leading-relaxed font-semibold">
-                              Atenção: Ao registrar contaminação, este lote será <strong className="text-rose-700">congelado definitivamente no estágio atual</strong>. Todas as etapas posteriores agendadas em reatores/envase serão deletadas imediatamente, abrindo espaço para novos agendamentos da planta!
-                            </p>
-
-                            <div>
-                              <label className="text-[9px] font-bold text-slate-500 uppercase tracking-tight block">Origem da Contaminação</label>
-                              <input 
-                                type="text"
-                                list="suggested-reasons-contamination"
-                                value={deviationReason}
-                                onChange={(e) => setDeviationReason(e.target.value)}
-                                placeholder="Digite ou selecione a causa..."
-                                className="w-full mt-1 px-3 py-1.5 bg-white border border-slate-300 rounded font-semibold text-slate-700 focus:outline-hidden focus:ring-1 focus:ring-rose-500 focus:border-rose-500"
-                              />
-                              <datalist id="suggested-reasons-contamination">
-                                {contaminationSuggestions.map((sug, idx) => (
-                                  <option key={idx} value={sug} />
-                                ))}
-                              </datalist>
-                            </div>
-
-                            <div>
-                              <label className="text-[9px] font-bold text-slate-500 uppercase tracking-tight block">Estudo de Causa / Anotacões</label>
-                              <textarea
-                                value={deviationNotes}
-                                onChange={(e) => setDeviationNotes(e.target.value)}
-                                placeholder="Ações corretivas emergenciais e detalhes..."
-                                className="w-full mt-1 px-2.5 py-1.5 bg-white border border-slate-300 rounded min-h-16 text-slate-700"
-                              />
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={handleApplyContamination}
-                              disabled={!deviationReason || !deviationNotes.trim()}
-                              className="w-full bg-rose-600 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold py-2 rounded-lg text-xs transition-colors cursor-pointer"
-                            >
-                              Interromper e Declarar Contaminação ☣️
-                            </button>
-                          </div>
-                        )}
+                {selectedBlock.type === 'preventative' && selectedBlock.preventative && (
+                  <div className="space-y-4">
+                    <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
+                      <div>
+                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Ativo Bloqueado</span>
+                        <span className="text-sm font-extrabold text-slate-800">{selectedBlock.asset?.name}</span>
                       </div>
-                    )}
-                  </div>
 
-                  {/* Actions inside modal */}
-                  <div className="pt-4 border-t border-slate-150 flex justify-between items-center gap-2">
-                    <span className="text-[9px] text-slate-400 font-bold font-mono">
-                      Ref: {selectedBlock.batch.id.slice(0, 8)}
-                    </span>
-                    <button
-                      onClick={() => {
-                        if (confirm(`Deseja realmente apagar e desprogramar o lote completo ${selectedBlock.batch?.lotNumber}?`)) {
-                          onDeleteBatch(selectedBlock.batch?.id || '');
-                          setSelectedBlock(null);
-                        }
-                      }}
-                      className="flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-100 rounded-lg text-[11px] font-bold transition-colors cursor-pointer"
-                    >
-                      <Trash2 size={12} /> Desprogramar Lote Completo
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {selectedBlock.type === 'preventative' && selectedBlock.preventative && (
-                <div className="space-y-4">
-                  <div className="p-4 bg-slate-50 rounded-xl border border-slate-150 space-y-3">
-                    <div>
-                      <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Ativo Bloqueado</span>
-                      <span className="text-sm font-extrabold text-slate-800">{selectedBlock.asset?.name}</span>
+                      <div>
+                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Motivo / Descrição</span>
+                        <span className="text-xs font-semibold text-slate-700 tracking-tight block mt-1 uppercase">
+                          {selectedBlock.preventative.description}
+                        </span>
+                      </div>
                     </div>
 
-                    <div>
-                      <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Motivo / Descrição</span>
-                      <span className="text-xs font-semibold text-slate-700 tracking-tight block mt-1 uppercase">
-                        {selectedBlock.preventative.description}
-                      </span>
+                    <div className="grid grid-cols-2 gap-4 bg-slate-50 p-3 rounded-lg border border-slate-200 font-mono">
+                      <div>
+                        <span className="text-[9px] font-bold text-slate-400 font-sans block">Início da Manutenção</span>
+                        <span className="font-bold text-slate-800 text-[11px]">
+                          {formatFullDate(selectedBlock.preventative.startDateTime)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[9px] font-bold text-slate-400 font-sans block">Final da Manutenção</span>
+                        <span className="font-bold text-slate-800 text-[11px]">
+                          {formatFullDate(selectedBlock.preventative.endDateTime)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="pt-4 border-t border-slate-200 flex justify-end">
+                      <button
+                        onClick={() => {
+                          if (confirm(`Remover bloqueio do ativo ${selectedBlock.asset?.name}?`)) {
+                            onDeletePreventative(selectedBlock.preventative?.id || '');
+                            setSelectedBlock(null);
+                          }
+                        }}
+                        className="flex items-center gap-1.5 px-4 py-2 bg-stone-900 text-amber-400 border border-stone-800 hover:bg-stone-800 rounded-lg font-semibold transition-colors cursor-pointer"
+                      >
+                        <Trash2 size={13} /> Liberar Vaso (Liberar Ativo)
+                      </button>
                     </div>
                   </div>
+                )}
 
-                  <div className="grid grid-cols-2 gap-4 bg-slate-50 p-3 rounded-lg border border-slate-150 font-mono">
-                    <div>
-                      <span className="text-[9px] font-bold text-slate-400 font-sans block">Início da Manutenção</span>
-                      <span className="font-bold text-slate-800 text-[11px]">
-                        {formatFullDate(selectedBlock.preventative.startDateTime)}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[9px] font-bold text-slate-400 font-sans block">Final da Manutenção</span>
-                      <span className="font-bold text-slate-800 text-[11px]">
-                        {formatFullDate(selectedBlock.preventative.endDateTime)}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="pt-4 border-t border-slate-150 flex justify-end">
-                    <button
-                      onClick={() => {
-                        if (confirm(`Remover bloqueio do ativo ${selectedBlock.asset?.name}?`)) {
-                          onDeletePreventative(selectedBlock.preventative?.id || '');
-                          setSelectedBlock(null);
-                        }
-                      }}
-                      className="flex items-center gap-1.5 px-4 py-2 bg-stone-900 text-amber-400 border border-stone-800 hover:bg-stone-850 rounded-lg font-semibold transition-colors cursor-pointer"
-                    >
-                      <Trash2 size={13} /> Liberar Vaso (Liberar Ativo)
-                    </button>
-                  </div>
-                </div>
-              )}
-
+              </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
+
       {/* FLOATING ACTION ALARMS FOR DELAY COLLISIONS */}
-      {conflictingStepsList.length > 0 && (
+      {conflictingStepsList.length > 0 && typeof document !== 'undefined' && createPortal(
         <div 
-          className="fixed bottom-6 right-6 z-50 max-w-sm bg-rose-50 border-2 border-rose-500 rounded-2xl p-4 shadow-2xl animate-bounce" 
+          className="fixed bottom-6 right-6 z-[9990] max-w-sm bg-rose-50 border-2 border-rose-500 rounded-2xl p-4 shadow-2xl font-sans" 
           id="collision-floating-alert"
-          style={{ animationDuration: '3s' }}
         >
           <div className="flex items-start gap-3">
             <div className="bg-rose-500 text-white rounded-lg p-1.5 shrink-0">
@@ -2230,7 +2306,7 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
               <p className="text-[10px] text-rose-600 leading-normal font-semibold">
                 O realinhamento/delay de lotes gerou sobreposição com outros lotes ou manutenções:
               </p>
-              <div className="max-h-32 overflow-y-auto space-y-1.5 pt-1 pr-1 border-t border-rose-150 mt-1 scrollbar-thin">
+              <div className="max-h-32 overflow-y-auto space-y-1.5 pt-1 pr-1 border-t border-rose-200 mt-1">
                 {conflictingStepsList.map((c, i) => (
                   <div key={i} className="text-[9px] font-mono text-rose-700 bg-rose-100/50 p-2 rounded border border-rose-200">
                     Lote <span className="font-extrabold">{c.batch.lotNumber}</span> • {c.step.scaleType}<br />
@@ -2240,15 +2316,16 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* QUICK SCHEDULE MODAL ON TIMELINE CLICK */}
-      {quickScheduleData && (() => {
+      {quickScheduleData && typeof document !== 'undefined' && (() => {
         const recipe = recipes.find(r => r.id === quickScheduleData.recipeId) || recipes[0];
         if (!recipe) return null;
 
-        let anchorTargetDate = quickScheduleData.customStartStr 
+        const anchorTargetDate = quickScheduleData.customStartStr 
           ? new Date(quickScheduleData.customStartStr) 
           : quickScheduleData.clickedDate;
 
@@ -2264,9 +2341,47 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
         const pad = (n: number) => String(n).padStart(2, '0');
         const inoculationIsoStr = `${inoculationStartDate.getFullYear()}-${pad(inoculationStartDate.getMonth() + 1)}-${pad(inoculationStartDate.getDate())}T${pad(inoculationStartDate.getHours())}:${pad(inoculationStartDate.getMinutes())}`;
 
-        const previewSteps = calculateProductionTimeline(recipe, inoculationIsoStr, 0, batches, preventatives, undefined, undefined, setupTimes, envaseLinesCount);
+        const anchoredStepIndex = quickScheduleData.anchorMode === 'clicked_asset'
+          ? recipe.steps.findIndex(s => s.scaleType === quickScheduleData.asset.scaleType || areScalesCompatible(s.scaleType, quickScheduleData.asset.scaleType))
+          : -1;
+
+        const manualAllocMap = anchoredStepIndex >= 0
+          ? { [String(anchoredStepIndex)]: quickScheduleData.asset.id }
+          : undefined;
+
+        const previewSteps = calculateProductionTimeline(
+          recipe,
+          inoculationIsoStr,
+          0,
+          batches,
+          preventatives,
+          manualAllocMap,
+          undefined,
+          setupTimes,
+          envaseLinesCount,
+          customAssets
+        );
+
+        const conflictingPreviewIndices = previewSteps
+          .map((st, idx) =>
+            isAssetBusy(
+              normalizeAssetId(st.assetId, envaseLinesCount),
+              st.startDateTime,
+              st.endDateTime,
+              '',
+              st.scaleType
+            ) ? idx : -1
+          )
+          .filter(idx => idx >= 0);
 
         const handleConfirmSchedule = () => {
+          if (conflictingPreviewIndices.length > 0) {
+            const ok = confirm(
+              `Atenção: ${conflictingPreviewIndices.length} etapa(s) desta rota colidem com lotes ou preventivas já programados (incluindo Setup/CIP). Deseja forçar o encaixe mesmo assim?`
+            );
+            if (!ok) return;
+          }
+
           const newBatchId = `batch-${Date.now()}`;
           const newBatchNumber = quickScheduleData.opNumber.trim() || `OP-${Math.floor(1000 + Math.random() * 9000)}`;
 
@@ -2285,295 +2400,320 @@ function GanttTimeline({ batches, preventatives, recipes, onDeleteBatch, onDelet
           setQuickScheduleData(null);
         };
 
-        return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fade-in">
-            <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-xl w-full overflow-hidden flex flex-col max-h-[90vh]">
-              {/* Header */}
-              <div className="bg-slate-900 text-white p-4 flex items-center justify-between">
+        return createPortal(
+          <div className={`bacterial-gantt-portal ${tintedGlass ? 'aptis-mode-dark' : 'aptis-mode-light'}`}>
+            <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fade-in font-sans">
+              <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-xl w-full overflow-hidden flex flex-col max-h-[90vh]">
+                {/* Header */}
+                <div className="bg-slate-900 text-white p-4 flex items-center justify-between shrink-0">
+                  <div className="flex items-center gap-2">
+                    <div className="p-2 bg-indigo-600 rounded-lg text-white">
+                      <Sparkles size={18} />
+                    </div>
+                    <div>
+                      <h3 className="font-extrabold text-sm tracking-tight flex items-center gap-1.5">
+                        Programar Lote a partir do Gantt
+                      </h3>
+                      <span className="text-[10px] text-slate-400 font-mono">
+                        Vaso Selecionado: <strong className="text-amber-300 font-bold">{quickScheduleData.asset.name}</strong> ({quickScheduleData.asset.scaleType})
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setQuickScheduleData(null)}
+                    className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+
+                {/* Body */}
+                <div className="p-5 space-y-4 overflow-y-auto text-xs text-slate-700 flex-1">
+                  {/* Product Selection */}
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                      Selecione a Fórmula / Produto
+                    </label>
+                    <select
+                      value={quickScheduleData.recipeId}
+                      onChange={(e) => setQuickScheduleData(prev => prev ? { ...prev, recipeId: e.target.value } : null)}
+                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl font-bold text-slate-800 focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                    >
+                      {recipes.map(r => (
+                        <option key={r.id} value={r.id}>
+                          {r.name} (Rendimento: {r.yieldPerBatch.toLocaleString('pt-BR')} L)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* OP Number input */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                        Número da Ordem (OP)
+                      </label>
+                      <input
+                        type="text"
+                        value={quickScheduleData.opNumber}
+                        onChange={(e) => setQuickScheduleData(prev => prev ? { ...prev, opNumber: e.target.value } : null)}
+                        className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl font-mono font-bold text-slate-900 focus:ring-2 focus:ring-indigo-500"
+                        placeholder="ex: OP-9040"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                        Data/Hora Clicada
+                      </label>
+                      <input
+                        type="datetime-local"
+                        value={quickScheduleData.customStartStr || formatToDateTimeInput(quickScheduleData.clickedDate)}
+                        onChange={(e) => setQuickScheduleData(prev => prev ? { ...prev, customStartStr: e.target.value } : null)}
+                        className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-xl font-mono font-bold text-slate-800 text-[11px]"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Anchor Mode Options */}
+                  <div className="space-y-1.5 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                    <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                      Modo de Encaixe e Calibração da Cascata
+                    </label>
+                    <div className="space-y-2 pt-1">
+                      <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-800 text-[11px]">
+                        <input
+                          type="radio"
+                          name="anchorMode"
+                          checked={quickScheduleData.anchorMode === 'clicked_asset'}
+                          onChange={() => setQuickScheduleData(prev => prev ? { ...prev, anchorMode: 'clicked_asset' } : null)}
+                          className="text-indigo-600 focus:ring-indigo-500"
+                        />
+                        <span>
+                          Ancorar etapa no vaso clicado (<strong className="text-indigo-700">{quickScheduleData.asset.name}</strong>)
+                        </span>
+                      </label>
+
+                      <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-800 text-[11px]">
+                        <input
+                          type="radio"
+                          name="anchorMode"
+                          checked={quickScheduleData.anchorMode === 'inoculation'}
+                          onChange={() => setQuickScheduleData(prev => prev ? { ...prev, anchorMode: 'inoculation' } : null)}
+                          className="text-indigo-600 focus:ring-indigo-500"
+                        />
+                        <span>
+                          Iniciar Inoculação (Erlenmeyer) neste horário
+                        </span>
+                      </label>
+
+                      <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-800 text-[11px]">
+                        <input
+                          type="radio"
+                          name="anchorMode"
+                          checked={quickScheduleData.anchorMode === 'envase'}
+                          onChange={() => setQuickScheduleData(prev => prev ? { ...prev, anchorMode: 'envase' } : null)}
+                          className="text-indigo-600 focus:ring-indigo-500"
+                        />
+                        <span>
+                          Concluir/Iniciar Envase neste horário (Cálculo Regressivo)
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+
+                  {conflictingPreviewIndices.length > 0 && (
+                    <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-[11px] text-rose-700 font-semibold flex items-center gap-2">
+                      <AlertTriangle size={14} className="shrink-0 text-rose-600" />
+                      <span>
+                        Atenção: {conflictingPreviewIndices.length} etapa(s) desta rota colidem com ocupações ou preventivas existentes neste horário.
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Live Cascade Preview */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1">
+                        <Clock size={12} /> Prévia da Rota em Cascata ({previewSteps.length} Estágios)
+                      </span>
+                      <span className="text-[10px] font-mono text-indigo-700 font-bold bg-indigo-50 px-2 py-0.5 rounded">
+                        Inoculação: {formatShortDate(previewSteps[0].startDateTime)}
+                      </span>
+                    </div>
+
+                    <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+                      {previewSteps.map((st, idx) => {
+                        const isAnchoredStep = idx === anchoredStepIndex;
+                        const hasStepConflict = conflictingPreviewIndices.includes(idx);
+                        const assetName = fullAssetsList.find(a => a.id === normalizeAssetId(st.assetId, envaseLinesCount))?.name || 'Automático';
+
+                        return (
+                          <div
+                            key={idx}
+                            className={`p-2 rounded-lg text-[10px] flex items-center justify-between font-mono ${
+                              hasStepConflict
+                                ? 'bg-rose-50 border border-rose-300 text-rose-800 font-bold'
+                                : isAnchoredStep
+                                ? 'bg-indigo-900 text-white font-extrabold shadow-sm ring-1 ring-indigo-400'
+                                : 'bg-slate-50 border border-slate-200 text-slate-700'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold">{st.scaleType}</span>
+                              {isAnchoredStep && (
+                                <span className="bg-amber-400 text-slate-950 text-[8px] font-black uppercase px-1 rounded">
+                                  📍 Vaso Clicado
+                                </span>
+                              )}
+                              {hasStepConflict && (
+                                <span className="bg-rose-600 text-white text-[8px] font-black uppercase px-1 rounded">
+                                  ⚠️ Ocupado
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-3">
+                              <span>{assetName}</span>
+                              <span className={isAnchoredStep && !hasStepConflict ? 'text-amber-200' : 'text-slate-500'}>
+                                {formatShortDate(st.startDateTime)} ➔ {formatShortDate(st.endDateTime)} ({st.durationHours}h)
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Footer */}
+                <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setQuickScheduleData(null)}
+                    className="px-4 py-2 text-slate-600 font-semibold hover:bg-slate-200 rounded-xl transition-colors cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleConfirmSchedule}
+                    className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs shadow-md transition-all cursor-pointer flex items-center gap-1.5 hover:scale-[1.02] active:scale-[0.98]"
+                  >
+                    <Sparkles size={15} /> 🚀 Confirmar e Encaixar Lote no Gantt
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        );
+      })()}
+
+      {/* CROP SEASONS MULTI-YEAR COMPARISON MODAL */}
+      {showCropSeasonsModal && typeof document !== 'undefined' && createPortal(
+        <div className={`bacterial-gantt-portal ${tintedGlass ? 'aptis-mode-dark' : 'aptis-mode-light'}`}>
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-[9999] p-4 font-sans" id="crop-seasons-modal">
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-2xl w-full overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+              <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <div className="p-2 bg-indigo-600 rounded-lg text-white">
-                    <Sparkles size={18} />
-                  </div>
-                  <div>
-                    <h3 className="font-extrabold text-sm tracking-tight flex items-center gap-1.5">
-                      Programar Lote a partir do Gantt
-                    </h3>
-                    <span className="text-[10px] text-slate-400 font-mono">
-                      Vaso Selecionado: <strong className="text-amber-300 font-bold">{quickScheduleData.asset.name}</strong> ({quickScheduleData.asset.scaleType})
-                    </span>
-                  </div>
+                  <BarChart3 size={20} className="text-indigo-400" />
+                  <h3 className="font-bold text-base">Comparativo Plurianual de Safras (Histórico & Futuro)</h3>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setQuickScheduleData(null)}
-                  className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                  onClick={() => setShowCropSeasonsModal(false)}
+                  className="text-slate-400 hover:text-white p-1 rounded transition-colors cursor-pointer"
                 >
                   <X size={18} />
                 </button>
               </div>
 
-              {/* Body */}
-              <div className="p-5 space-y-4 overflow-y-auto text-xs text-slate-700">
-                {/* Product Selection */}
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
-                    Selecione a Fórmula / Produto
-                  </label>
-                  <select
-                    value={quickScheduleData.recipeId}
-                    onChange={(e) => setQuickScheduleData(prev => prev ? { ...prev, recipeId: e.target.value } : null)}
-                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl font-bold text-slate-800 focus:ring-2 focus:ring-indigo-500 cursor-pointer"
-                  >
-                    {recipes.map(r => (
-                      <option key={r.id} value={r.id}>
-                        {r.name} (Rendimento: {r.yieldPerBatch.toLocaleString('pt-BR')} L)
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              <div className="p-6 space-y-4 max-h-[70vh] overflow-y-auto">
+                <p className="text-xs text-slate-600 font-medium">
+                  Consolidado histórico de volume válido produzido e quantidade de lotes sequenciados em cada Safra Industrial:
+                </p>
 
-                {/* OP Number input */}
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
-                      Número da Ordem (OP)
-                    </label>
-                    <input
-                      type="text"
-                      value={quickScheduleData.opNumber}
-                      onChange={(e) => setQuickScheduleData(prev => prev ? { ...prev, opNumber: e.target.value } : null)}
-                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl font-mono font-bold text-slate-900 focus:ring-2 focus:ring-indigo-500"
-                      placeholder="ex: OP-9040"
-                    />
-                  </div>
+                <div className="space-y-3">
+                  {availableYears.map(yr => {
+                    const yearBatches = batches.filter(b => {
+                      if (b.isContaminated) return false;
+                      const rec = recipes.find(r => r.id === b.productId);
+                      const mainStep = getConclusiveStep(b, rec);
+                      if (!mainStep) return false;
+                      const d = new Date(mainStep.startDateTime);
+                      return d.getFullYear() === yr;
+                    });
 
-                  <div className="space-y-1">
-                    <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
-                      Data/Hora Clicada
-                    </label>
-                    <input
-                      type="datetime-local"
-                      value={quickScheduleData.customStartStr || formatToDateTimeInput(quickScheduleData.clickedDate)}
-                      onChange={(e) => setQuickScheduleData(prev => prev ? { ...prev, customStartStr: e.target.value } : null)}
-                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-xl font-mono font-bold text-slate-800 text-[11px]"
-                    />
-                  </div>
-                </div>
+                    const isCurrent = yr === now.getFullYear();
+                    const isPast = yr < now.getFullYear();
+                    const totalVol = yearBatches.reduce((acc, b) => {
+                      const rec = recipes.find(r => r.id === b.productId);
+                      return acc + getBatchYield(b, rec, customAssets || envaseLinesCount);
+                    }, 0);
 
-                {/* Anchor Mode Options */}
-                <div className="space-y-1.5 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-                  <label className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
-                    Modo de Encaixe e Calibração da Cascata
-                  </label>
-                  <div className="space-y-2 pt-1">
-                    <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-800 text-[11px]">
-                      <input
-                        type="radio"
-                        name="anchorMode"
-                        checked={quickScheduleData.anchorMode === 'clicked_asset'}
-                        onChange={() => setQuickScheduleData(prev => prev ? { ...prev, anchorMode: 'clicked_asset' } : null)}
-                        className="text-indigo-600 focus:ring-indigo-500"
-                      />
-                      <span>
-                        Ancorar etapa no vaso clicado (<strong className="text-indigo-700">{quickScheduleData.asset.name}</strong>)
-                      </span>
-                    </label>
-
-                    <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-800 text-[11px]">
-                      <input
-                        type="radio"
-                        name="anchorMode"
-                        checked={quickScheduleData.anchorMode === 'inoculation'}
-                        onChange={() => setQuickScheduleData(prev => prev ? { ...prev, anchorMode: 'inoculation' } : null)}
-                        className="text-indigo-600 focus:ring-indigo-500"
-                      />
-                      <span>
-                        Iniciar Inoculação (Erlenmeyer) neste horário
-                      </span>
-                    </label>
-
-                    <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-800 text-[11px]">
-                      <input
-                        type="radio"
-                        name="anchorMode"
-                        checked={quickScheduleData.anchorMode === 'envase'}
-                        onChange={() => setQuickScheduleData(prev => prev ? { ...prev, anchorMode: 'envase' } : null)}
-                        className="text-indigo-600 focus:ring-indigo-500"
-                      />
-                      <span>
-                        Concluir/Iniciar Envase neste horário (Cálculo Regressivo)
-                      </span>
-                    </label>
-                  </div>
-                </div>
-
-                {/* Live Cascade Preview */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1">
-                      <Clock size={12} /> Prévia da Rota em Cascata ({previewSteps.length} Estágios)
-                    </span>
-                    <span className="text-[10px] font-mono text-indigo-700 font-bold bg-indigo-50 px-2 py-0.5 rounded">
-                      Inoculação: {formatShortDate(previewSteps[0].startDateTime)}
-                    </span>
-                  </div>
-
-                  <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
-                    {previewSteps.map((st, idx) => {
-                      const isAnchoredStep = st.scaleType === quickScheduleData.asset.scaleType && quickScheduleData.anchorMode === 'clicked_asset';
-                      const assetName = assetsList.find(a => a.id === normalizeAssetId(st.assetId, envaseLinesCount))?.name || 'Automático';
-
-                      return (
-                        <div
-                          key={idx}
-                          className={`p-2 rounded-lg text-[10px] flex items-center justify-between font-mono ${
-                            isAnchoredStep
-                              ? 'bg-indigo-900 text-white font-extrabold shadow-sm ring-1 ring-indigo-400'
-                              : 'bg-slate-50 border border-slate-200 text-slate-700'
-                          }`}
-                        >
+                    return (
+                      <div key={yr} className={`p-4 rounded-xl border flex items-center justify-between transition-all ${
+                        isCurrent
+                          ? 'bg-indigo-50/70 border-indigo-300 shadow-2xs'
+                          : isPast
+                          ? 'bg-slate-50 border-slate-200'
+                          : 'bg-emerald-50/50 border-emerald-200'
+                      }`}>
+                        <div className="space-y-1">
                           <div className="flex items-center gap-2">
-                            <span className="font-bold">{st.scaleType}</span>
-                            {isAnchoredStep && (
-                              <span className="bg-amber-400 text-slate-950 text-[8px] font-black uppercase px-1 rounded">
-                                📍 Vaso Clicado
-                              </span>
+                            <span className="font-bold text-sm font-mono text-slate-800">Safra {yr}</span>
+                            {isCurrent && (
+                              <span className="px-2 py-0.5 bg-indigo-600 text-white rounded text-[10px] font-bold">🟢 Safra Ativa</span>
+                            )}
+                            {isPast && (
+                              <span className="px-2 py-0.5 bg-slate-200 text-slate-700 rounded text-[10px] font-bold">🔒 Encerrada</span>
+                            )}
+                            {!isCurrent && !isPast && (
+                              <span className="px-2 py-0.5 bg-emerald-600 text-white rounded text-[10px] font-bold">🔮 Futura</span>
                             )}
                           </div>
-
-                          <div className="flex items-center gap-3">
-                            <span>{assetName}</span>
-                            <span className={isAnchoredStep ? 'text-amber-200' : 'text-slate-500'}>
-                              {formatShortDate(st.startDateTime)} ➔ {formatShortDate(st.endDateTime)} ({st.durationHours}h)
-                            </span>
-                          </div>
+                          <span className="text-xs font-medium text-slate-500">
+                            {yearBatches.length} lote(s) válidos programados
+                          </span>
                         </div>
-                      );
-                    })}
-                  </div>
+
+                        <div className="text-right font-mono">
+                          <span className="text-base font-extrabold text-slate-900 block">
+                            {totalVol.toLocaleString('pt-BR')} L
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleSelectYear(yr);
+                              setShowCropSeasonsModal(false);
+                            }}
+                            className="text-[11px] font-bold text-indigo-600 hover:text-indigo-900 hover:underline cursor-pointer"
+                          >
+                            Abrir Safra no Gantt &rarr;
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
-              {/* Footer */}
-              <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
+              <div className="p-4 bg-slate-50 border-t border-slate-200 flex justify-end">
                 <button
                   type="button"
-                  onClick={() => setQuickScheduleData(null)}
-                  className="px-4 py-2 text-slate-600 font-semibold hover:bg-slate-200 rounded-xl transition-colors cursor-pointer"
+                  onClick={() => setShowCropSeasonsModal(false)}
+                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
                 >
-                  Cancelar
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleConfirmSchedule}
-                  className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs shadow-md transition-all cursor-pointer flex items-center gap-1.5 hover:scale-[1.02] active:scale-[0.98]"
-                >
-                  <Sparkles size={15} /> 🚀 Confirmar e Encaixar Lote no Gantt
+                  Fechar
                 </button>
               </div>
             </div>
           </div>
-        );
-      })()}
-
-      {/* CROP SEASONS MULTI-YEAR COMPARISON MODAL */}
-      {showCropSeasonsModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4" id="crop-seasons-modal">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-2xl w-full overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-            <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <BarChart3 size={20} className="text-indigo-400" />
-                <h3 className="font-bold text-base">Comparativo Plurianual de Safras (Histórico & Futuro)</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowCropSeasonsModal(false)}
-                className="text-slate-400 hover:text-white p-1 rounded transition-colors cursor-pointer"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="p-6 space-y-4">
-              <p className="text-xs text-slate-600 font-medium">
-                Consolidado histórico de volume total produzido e quantidade de lotes sequenciados em cada Safra Industrial:
-              </p>
-
-              <div className="space-y-3">
-                {availableYears.map(yr => {
-                  const yearBatches = batches.filter(b => {
-                    const mainStep = b.steps.find(s => s.scaleType === 'Envase') || b.steps[0];
-                    if (!mainStep) return false;
-                    const d = new Date(mainStep.startDateTime);
-                    return d.getFullYear() === yr;
-                  });
-
-                  const isCurrent = yr === now.getFullYear();
-                  const isPast = yr < now.getFullYear();
-                  const totalVol = yearBatches.reduce((acc, b) => {
-                    const rec = recipes.find(r => r.id === b.productId);
-                    return acc + getBatchYield(b, rec, customAssets || envaseLinesCount);
-                  }, 0);
-
-                  return (
-                    <div key={yr} className={`p-4 rounded-xl border flex items-center justify-between transition-all ${
-                      isCurrent
-                        ? 'bg-indigo-50/70 border-indigo-300 shadow-2xs'
-                        : isPast
-                        ? 'bg-slate-50 border-slate-200'
-                        : 'bg-emerald-50/50 border-emerald-200'
-                    }`}>
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-sm font-mono text-slate-800">Safra {yr}</span>
-                          {isCurrent && (
-                            <span className="px-2 py-0.5 bg-indigo-600 text-white rounded text-[10px] font-bold">🟢 Safra Ativa</span>
-                          )}
-                          {isPast && (
-                            <span className="px-2 py-0.5 bg-slate-200 text-slate-700 rounded text-[10px] font-bold">🔒 Encerrada</span>
-                          )}
-                          {!isCurrent && !isPast && (
-                            <span className="px-2 py-0.5 bg-emerald-600 text-white rounded text-[10px] font-bold">🔮 Futura</span>
-                          )}
-                        </div>
-                        <span className="text-xs font-medium text-slate-500">
-                          {yearBatches.length} lote(s) programados
-                        </span>
-                      </div>
-
-                      <div className="text-right font-mono">
-                        <span className="text-base font-extrabold text-slate-900 block">
-                          {totalVol.toLocaleString('pt-BR')} L
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            handleSelectYear(yr);
-                            setShowCropSeasonsModal(false);
-                          }}
-                          className="text-[11px] font-bold text-indigo-600 hover:text-indigo-900 hover:underline cursor-pointer"
-                        >
-                          Abrir Safra no Gantt &rarr;
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="p-4 bg-slate-50 border-t border-slate-200 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setShowCropSeasonsModal(false)}
-                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
-              >
-                Fechar
-              </button>
-            </div>
-          </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

@@ -1,26 +1,43 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { useTenant } from '@/context/tenant-context';
 import { ProductRecipe, Batch, Preventative, COLOR_OPTIONS, ScaleType, ShiftConfig, PlanningErrorLog, Shift, DeviationLog } from './types';
 import { INITIAL_RECIPES, INITIAL_PREVENTATIVES, INITIAL_DEVIATIONS, getInitialBatches } from './data/mockData';
-import { areIntervalsOverlapping, generateAutomaticPlanning, calculateProductionTimeline, formatFullDate, findBestStartTimes, StartTimeSuggestion, ProductSuggestionDetail, getInoculationDateFromEnvaseStart } from './utils/timeline';
+import {
+  generateAutomaticPlanning,
+  calculateProductionTimeline,
+  formatFullDate,
+  StartTimeSuggestion,
+  ProductSuggestionDetail,
+  getInoculationDateFromEnvaseStart,
+  getBatchYield,
+  assignStepOpNumbers,
+  getConclusiveStep,
+  getEffectiveSetupHours
+} from './utils/timeline';
 import GanttTimeline from './components/GanttTimeline';
-import { User, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "firebase/auth";
-import { collection, getDocs, doc, setDoc, getDoc, deleteDoc } from "firebase/firestore";
-import { auth, getTenantDb } from "./firebase";
 import BatchForm from './components/BatchForm';
 import ProductForm from './components/ProductForm';
 import PreventativeForm from './components/PreventativeForm';
 import IndustrialAssetsManager from './components/IndustrialAssetsManager';
-import { AlertTriangle, Calendar, PlayCircle, Layers, ShieldX, HelpCircle, AlertOctagon, CheckCircle, BarChart3, Database, RefreshCw, XCircle, Trash2, Clock, CalendarDays, Sliders, ChevronUp, ChevronDown, X, Cloud, CloudCheck, Lock } from 'lucide-react';
+import { AlertTriangle, Calendar, PlayCircle, Layers, ShieldX, AlertOctagon, CheckCircle, Database, RefreshCw, XCircle, Trash2, Clock, CalendarDays, Sliders, ChevronUp, ChevronDown, X, CloudCheck } from 'lucide-react';
 import { getAssetsPool, normalizeAssetId, FactoryScaleCounts, DEFAULT_SCALE_COUNTS, Asset } from './types';
 import { getSafeStorage, setSafeStorage, removeSafeStorage } from './utils/storage';
 import { useTenantStorage } from '@/hooks/use-tenant-storage';
 
+const DEFAULT_SCALE_LABELS_MAP: Record<ScaleType, string> = {
+  'Erlenmeyer': 'Rotas Erlenmeyer',
+  'Balão': 'Rotas Balão',
+  '100L': 'Biorreatores 100L',
+  '500L': 'Biorreatores 500L',
+  '3000_5000L': 'Biorreatores 3.000L / 5.000L',
+  'Envase': 'Linhas de Envase / Máquinas'
+};
+
 export default function BacterialGanttModule() {
   const { currentTenant } = useTenant();
-  const tenantId = currentTenant?.id || 'dhp-enterprise';
 
   // Tabs: 'gantt' | 'batch' | 'product' | 'preventatives' | 'deviations'
   const [activeTab, setActiveTab] = useState<'gantt' | 'batch' | 'product' | 'preventatives' | 'deviations'>('gantt');
@@ -45,11 +62,16 @@ export default function BacterialGanttModule() {
   const [preventatives, setPreventatives] = useTenantStorage<Preventative[]>('bacterial-gantt', 'preventatives', INITIAL_PREVENTATIVES);
   const [deviations, setDeviations] = useTenantStorage<DeviationLog[]>('bacterial-gantt', 'deviations', INITIAL_DEVIATIONS);
   const [scaleCounts, setScaleCounts] = useTenantStorage<FactoryScaleCounts>('bacterial-gantt', 'scale_counts', DEFAULT_SCALE_COUNTS);
+  const [customScalesList, setCustomScalesList] = useTenantStorage<string[]>('bacterial-gantt', 'custom_scales_list', []);
+  const [customScaleLabels, setCustomScaleLabels] = useTenantStorage<Record<ScaleType, string>>('bacterial-gantt', 'custom_scale_labels', DEFAULT_SCALE_LABELS_MAP);
+  const [focusDateRequest, setFocusDateRequest] = useState<{ dateIso: string; token: number } | null>(null);
 
   const [envaseLinesCount, setEnvaseLinesCount] = useState<number>(3);
 
   useEffect(() => {
-    setEnvaseLinesCount(scaleCounts.envaseCount || 3);
+    const dynamicEnvase = customAssets.filter(a => a.scaleType === 'Envase').length;
+    setEnvaseLinesCount(dynamicEnvase > 0 ? dynamicEnvase : (scaleCounts.envaseCount || 3));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scaleCounts.envaseCount]);
 
   const handleUpdateScaleCount = (scale: keyof FactoryScaleCounts, delta: number) => {
@@ -62,37 +84,90 @@ export default function BacterialGanttModule() {
 
   const [customAssets, setCustomAssets] = useTenantStorage<Asset[]>('bacterial-gantt', 'custom_assets', () => getAssetsPool(scaleCounts));
 
+  useEffect(() => {
+    const dynamicEnvase = customAssets.filter(a => a.scaleType === 'Envase').length;
+    if (dynamicEnvase > 0 && dynamicEnvase !== envaseLinesCount) {
+      setEnvaseLinesCount(dynamicEnvase);
+    }
+  }, [customAssets, envaseLinesCount]);
+
   const handleUpdateAsset = (id: string, name: string, capacityLiters?: number) => {
     setCustomAssets(prev => prev.map(a => a.id === id ? { ...a, name, capacityLiters: capacityLiters !== undefined ? capacityLiters : a.capacityLiters } : a));
   };
 
   const handleAddAsset = (scaleType: ScaleType, name?: string, capacityLiters?: number) => {
     setCustomAssets(prev => {
-      const scaleItems = prev.filter(a => a.scaleType === scaleType);
-      const nextIdx = scaleItems.length + 1;
-      let newId = `${scaleType.toLowerCase()}-custom-${Date.now()}`;
+      const existingIds = new Set(prev.map(a => a.id));
+      const findUniqueId = (prefix: string, startNum: number, padLen = 0): { id: string; num: number } => {
+        let n = startNum;
+        while (true) {
+          const numStr = padLen > 0 ? String(n).padStart(padLen, '0') : String(n);
+          const candidate = `${prefix}${numStr}`;
+          if (!existingIds.has(candidate)) {
+            return { id: candidate, num: n };
+          }
+          n++;
+        }
+      };
+
+      let newId = `${scaleType.toLowerCase().replace(/[^a-z0-9]/g, '-')}-custom-${Date.now()}`;
+      let seqNum = prev.filter(a => a.scaleType === scaleType).length + 1;
       let defaultCap = capacityLiters;
 
       if (scaleType === '3000_5000L') {
-        newId = `B${10 + nextIdx + 5}`;
+        const found = findUniqueId('B', 11, 2);
+        newId = found.id;
+        seqNum = found.num;
         defaultCap = defaultCap || 5000;
       } else if (scaleType === '500L') {
-        newId = `B${String(5 + nextIdx).padStart(2, '0')}`;
+        const found = findUniqueId('B', 6, 2);
+        newId = found.id;
+        seqNum = found.num;
         defaultCap = defaultCap || 500;
       } else if (scaleType === '100L') {
-        newId = `B${String(nextIdx).padStart(2, '0')}`;
+        const found = findUniqueId('B', 1, 2);
+        newId = found.id;
+        seqNum = found.num;
         defaultCap = defaultCap || 100;
       } else if (scaleType === 'Envase') {
-        newId = `envase-m${nextIdx}`;
+        const found = findUniqueId('envase-m', 1, 0);
+        newId = found.id;
+        seqNum = found.num;
+      } else if (scaleType === 'Erlenmeyer') {
+        const found = findUniqueId('erlen-r', 0, 0);
+        newId = found.id;
+        seqNum = found.num;
+      } else if (scaleType === 'Balão') {
+        const found = findUniqueId('balao-r', 1, 0);
+        newId = found.id;
+        seqNum = found.num;
+      } else {
+        const cleanPrefix = `${scaleType.toLowerCase().replace(/[^a-z0-9]/g, '-')}-`;
+        const found = findUniqueId(cleanPrefix, 1, 2);
+        newId = found.id;
+        seqNum = found.num;
       }
 
-      const defaultName = name || (scaleType === 'Envase' ? `Envase - Máquina ${nextIdx}` : scaleType === 'Erlenmeyer' ? `Erlen - Rota ${nextIdx - 1}` : scaleType === 'Balão' ? `Balão - Rota ${nextIdx}` : `${newId} (${defaultCap ? `${defaultCap / 1000}kL` : 'Novo'})`);
+      const defaultName =
+        name ||
+        (scaleType === 'Envase'
+          ? `Envase - Máquina ${seqNum}`
+          : scaleType === 'Erlenmeyer'
+          ? `Erlen - Rota ${seqNum}`
+          : scaleType === 'Balão'
+          ? `Balão - Rota ${seqNum}`
+          : `${newId} (${defaultCap ? (defaultCap >= 1000 ? `${defaultCap / 1000}kL` : `${defaultCap}L`) : 'Novo'})`);
 
       const newAsset: Asset = {
         id: newId,
         name: defaultName,
         scaleType,
-        categoryLabel: scaleType === 'Envase' ? 'Linha de Envase' : scaleType === '3000_5000L' ? 'Tanques 3000L/5000L' : `Escala ${scaleType}`,
+        categoryLabel:
+          scaleType === 'Envase'
+            ? 'Linha de Envase'
+            : scaleType === '3000_5000L'
+            ? 'Tanques 3000L/5000L'
+            : `Escala ${scaleType}`,
         capacityLiters: defaultCap
       };
 
@@ -105,8 +180,11 @@ export default function BacterialGanttModule() {
   };
 
   const handleResetAssets = () => {
-    const defaultPool = getAssetsPool(scaleCounts);
+    setScaleCounts(DEFAULT_SCALE_COUNTS);
+    const defaultPool = getAssetsPool(DEFAULT_SCALE_COUNTS);
     setCustomAssets(defaultPool);
+    setCustomScalesList([]);
+    setCustomScaleLabels(DEFAULT_SCALE_LABELS_MAP);
     removeSafeStorage('pcp_custom_assets');
   };
 
@@ -138,16 +216,6 @@ export default function BacterialGanttModule() {
     const saved = getSafeStorage('pcp_show_config_panels');
     return saved !== null ? saved === 'true' : true;
   });
-
-  // Authentication states
-  const [user, setUser] = useState<User | null>(null);
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [authError, setAuthError] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [databaseId, setDatabaseId] = useState(tenantId);
-  const [isDataLoaded, setIsDataLoaded] = useState(true);
-  const [showLoginModal, setShowLoginModal] = useState(false);
 
   // Start Time Optimization states
   const [showAnalyseModal, setShowAnalyseModal] = useState<boolean>(false);
@@ -214,177 +282,9 @@ export default function BacterialGanttModule() {
   const [plannerRecipeId, setPlannerRecipeId] = useState<string>('');
   const [plannerStart, setPlannerStart] = useState<string>(() => getTodayDateTimeStr('08:00'));
 
-  // Ref to always hold the active database ID avoiding stale closures
-  const databaseIdRef = React.useRef(databaseId);
-  useEffect(() => {
-    databaseIdRef.current = databaseId;
-  }, [databaseId]);
-
-  const getActiveTenantDb = React.useCallback(() => {
-    const currentDbId = databaseIdRef.current || databaseId;
-    if (!currentDbId) return null;
-    try {
-      return getTenantDb(currentDbId);
-    } catch (e) {
-      return null;
-    }
-  }, [databaseId]);
-
-  // Auth state listener on mounting
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
-      if (currentUser) {
-        setLoading(true);
-        try {
-          const tokenResult = await currentUser.getIdTokenResult(true);
-          const dbId = tokenResult.claims.databaseId;
-          
-          if (!dbId || typeof dbId !== 'string') {
-            setAuthError("Acesso não autorizado: Conta não vinculada a uma indústria válida");
-            await signOut(auth);
-            setUser(null);
-            setDatabaseId('');
-            setIsDataLoaded(false);
-          } else {
-            setDatabaseId(dbId);
-            setUser(currentUser);
-            setAuthError('');
-            
-            // Initialize Firestore and Load Data!
-            const tenantDb = getTenantDb(dbId);
-            await fetchTenantData(tenantDb);
-          }
-        } catch (e: any) {
-          console.error("Erro ao ler token do Firebase Auth:", e);
-          setAuthError("Erro na autenticação. Tente novamente.");
-          setUser(null);
-          setDatabaseId('');
-        } finally {
-          setLoading(false);
-        }
-      } else {
-        setUser(null);
-        setDatabaseId('');
-        setIsDataLoaded(false);
-      }
-    });
-    return () => unsubscribe();
-  }, []);
-
-  const fetchTenantData = async (tenantDb: any) => {
-    try {
-      // 1. Recipes
-      const recipesSnapshot = await getDocs(collection(tenantDb, "recipes"));
-      const recipesList = recipesSnapshot.docs.map(d => ({ id: d.id, ...d.data() } as ProductRecipe));
-      if (recipesList.length === 0) {
-        for (const r of INITIAL_RECIPES) {
-          await setDoc(doc(tenantDb, "recipes", r.id), r);
-        }
-        setRecipes(INITIAL_RECIPES);
-      } else {
-        setRecipes(recipesList);
-      }
-
-      // 2. Preventatives
-      const prevSnapshot = await getDocs(collection(tenantDb, "preventatives"));
-      const prevList = prevSnapshot.docs.map(d => ({ id: d.id, ...d.data() } as Preventative));
-      setPreventatives(prevList);
-
-      // 3. Batches
-      const batchesSnapshot = await getDocs(collection(tenantDb, "batches"));
-      const batchesList = batchesSnapshot.docs.map(d => ({ id: d.id, ...d.data() } as Batch));
-      setBatches(batchesList);
-
-      // 4. Deviations
-      const devSnapshot = await getDocs(collection(tenantDb, "deviations"));
-      const devList = devSnapshot.docs.map(d => ({ id: d.id, ...d.data() } as DeviationLog));
-      setDeviations(devList);
-
-      // 5. Configs & Equipment
-      const configDoc = await getDoc(doc(tenantDb, "configs", "settings"));
-      if (configDoc.exists()) {
-        const data = configDoc.data();
-        if (data.shiftConfig) setShiftConfig(data.shiftConfig);
-        if (data.setupTimes) setSetupTimes(data.setupTimes);
-        if (data.envaseLinesCount !== undefined) setEnvaseLinesCount(data.envaseLinesCount);
-        if (data.scaleCounts) setScaleCounts(data.scaleCounts);
-        if (data.customAssets && Array.isArray(data.customAssets)) setCustomAssets(data.customAssets);
-      } else {
-        const defaultSettings = {
-          shiftConfig: {
-            shifts: [
-              { id: 'sh-1', name: '1º Turno (Seg a Sex)', startHour: '06:00', endHour: '14:00', workDays: [1, 2, 3, 4, 5] },
-              { id: 'sh-2', name: '1º Turno (Ter a Sáb)', startHour: '06:00', endHour: '14:00', workDays: [2, 3, 4, 5, 6] },
-              { id: 'sh-3', name: '2º Turno (Seg a Sex)', startHour: '14:00', endHour: '22:00', workDays: [1, 2, 3, 4, 5] }
-            ]
-          },
-          setupTimes: {
-            'Erlenmeyer': 0,
-            'Balão': 0,
-            '100L': 4,
-            '500L': 6,
-            '3000_5000L': 8,
-            'Envase': 4
-          },
-          envaseLinesCount: 3,
-          scaleCounts: DEFAULT_SCALE_COUNTS,
-          customAssets: getAssetsPool(DEFAULT_SCALE_COUNTS)
-        };
-        await setDoc(doc(tenantDb, "configs", "settings"), defaultSettings);
-        setShiftConfig(defaultSettings.shiftConfig);
-        setSetupTimes(defaultSettings.setupTimes);
-        setEnvaseLinesCount(defaultSettings.envaseLinesCount);
-        setScaleCounts(defaultSettings.scaleCounts);
-        setCustomAssets(defaultSettings.customAssets);
-      }
-
-      // 6. Capacity parameters
-      setIsDataLoaded(true);
-    } catch (err) {
-      console.error("Erro ao carregar dados do tenant do Firestore:", err);
-    }
-  };
-
-  // Login execution handler
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoading(true);
-    setAuthError('');
-    try {
-      await signInWithEmailAndPassword(auth, email, password);
-    } catch (err: any) {
-      console.error("Erro no login:", err);
-      if (err.code === 'auth/user-not-found' || err.code === 'auth/wrong-password' || err.code === 'auth/invalid-credential') {
-        setAuthError("E-mail ou senha incorretos.");
-      } else {
-        setAuthError(err.message || "Erro de login.");
-      }
-      setLoading(false);
-    }
-  };
-
-  // Logout handler
-  const handleLogout = async () => {
-    setLoading(true);
-    try {
-      await signOut(auth);
-      setUser(null);
-      setDatabaseId('');
-      setIsDataLoaded(false);
-      setRecipes([]);
-      setBatches([]);
-      setPreventatives([]);
-      setDeviations([]);
-    } catch (e) {
-      console.error("Erro no logout:", e);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   // Update default planner recipe when recipes list loads
   useEffect(() => {
-    if (recipes.length > 0 && !plannerRecipeId) {
+    if (recipes.length > 0 && (!plannerRecipeId || !recipes.some(r => r.id === plannerRecipeId))) {
       setPlannerRecipeId(recipes[0].id);
     }
   }, [recipes, plannerRecipeId]);
@@ -407,33 +307,8 @@ export default function BacterialGanttModule() {
     }
   }, [recipes]);
 
-  // Sync general settings to Firestore whenever they change
-  useEffect(() => {
-    if (isDataLoaded) {
-      const db = getActiveTenantDb();
-      if (db) {
-        const saveConfig = async () => {
-          try {
-            await setDoc(doc(db, "configs", "settings"), {
-              shiftConfig,
-              setupTimes,
-              envaseLinesCount,
-              scaleCounts,
-              customAssets
-            });
-          } catch (e) {
-            console.error("Erro ao salvar configs no Firestore:", e);
-          }
-        };
-        saveConfig();
-      }
-    }
-  }, [shiftConfig, setupTimes, envaseLinesCount, scaleCounts, customAssets, isDataLoaded, getActiveTenantDb]);
-
-  // Handle addition & deletion triggers synced to Firestore
-  const handleSaveRecipe = async (updatedRecipe: ProductRecipe) => {
-    const cleanRecipe = JSON.parse(JSON.stringify(updatedRecipe));
-
+  // Multi-tenant persistence handlers (backed automatically by useTenantStorage -> Supabase)
+  const handleSaveRecipe = (updatedRecipe: ProductRecipe) => {
     setRecipes(prev => {
       const idx = prev.findIndex(r => r.id === updatedRecipe.id);
       if (idx >= 0) {
@@ -444,117 +319,50 @@ export default function BacterialGanttModule() {
         return [...prev, updatedRecipe];
       }
     });
-
-    const db = getActiveTenantDb();
-    if (db) {
-      try {
-        await setDoc(doc(db, "recipes", updatedRecipe.id), cleanRecipe);
-      } catch (err: any) {
-        console.error("Erro ao salvar receita no Firestore:", err);
-        alert(`Atenção: Não foi possível salvar a receita na nuvem. Motivo: ${err.message || 'Erro de permissão ou conexão'}`);
-      }
-    }
   };
 
-  const handleDeleteRecipe = async (id: string) => {
+  const handleDeleteRecipe = (id: string) => {
     setRecipes(prev => prev.filter(r => r.id !== id));
     setBatches(prev => prev.filter(b => b.productId !== id));
-    
-    const db = getActiveTenantDb();
-    if (db) {
-      try {
-        await deleteDoc(doc(db, "recipes", id));
-        const batchesSnapshot = await getDocs(collection(db, "batches"));
-        for (const docSnap of batchesSnapshot.docs) {
-          const b = docSnap.data();
-          if (b.productId === id) {
-            await deleteDoc(doc(db, "batches", docSnap.id));
-          }
-        }
-      } catch (err) {
-        console.error("Erro ao deletar receita no Firestore:", err);
-      }
-    }
   };
 
-  const handleAddBatch = async (newBatch: Batch) => {
-    const cleanBatch = JSON.parse(JSON.stringify(newBatch));
+  const handleAddBatch = (newBatch: Batch) => {
     setBatches(prev => [newBatch, ...prev]);
+    setFocusDateRequest({ dateIso: newBatch.startDateTime, token: Date.now() });
     setActiveTab('gantt');
-    
-    const db = getActiveTenantDb();
-    if (db) {
-      try {
-        await setDoc(doc(db, "batches", newBatch.id), cleanBatch);
-      } catch (err) {
-        console.error("Erro ao adicionar lote no Firestore:", err);
-      }
-    }
   };
 
-  const handleDeleteBatch = React.useCallback(async (id: string) => {
+  const handleDeleteBatch = React.useCallback((id: string) => {
     setBatches(prev => prev.filter(b => b.id !== id));
-    const db = getActiveTenantDb();
-    if (db) {
-      try {
-        await deleteDoc(doc(db, "batches", id));
-      } catch (err) {
-        console.error("Erro ao deletar lote no Firestore:", err);
-      }
-    }
-  }, [getActiveTenantDb]);
+  }, [setBatches]);
 
-  const handleAddPreventative = async (newPrev: Preventative) => {
-    const cleanPrev = JSON.parse(JSON.stringify(newPrev));
+  const handleAddPreventative = (newPrev: Preventative) => {
     setPreventatives(prev => [...prev, newPrev]);
-    const db = getActiveTenantDb();
-    if (db) {
-      try {
-        await setDoc(doc(db, "preventatives", newPrev.id), cleanPrev);
-      } catch (err) {
-        console.error("Erro ao adicionar preventiva no Firestore:", err);
-      }
-    }
   };
 
-  const handleDeletePreventative = React.useCallback(async (id: string) => {
+  const handleDeletePreventative = React.useCallback((id: string) => {
     setPreventatives(prev => prev.filter(p => p.id !== id));
-    const db = getActiveTenantDb();
-    if (db) {
-      try {
-        await deleteDoc(doc(db, "preventatives", id));
-      } catch (err) {
-        console.error("Erro ao deletar preventiva no Firestore:", err);
-      }
-    }
-  }, [getActiveTenantDb]);
+  }, [setPreventatives]);
 
-  const handleClearAllBatches = async () => {
+  const handleClearAllBatches = () => {
     if (confirm('Atenção: Deseja deletar COMPLETAMENTE todos os lotes do cronograma corrente para uma replanificação do zero?')) {
       setBatches([]);
       setPlanningErrors([]);
-      if (databaseId) {
-        try {
-          const db = getTenantDb();
-          const batchesSnapshot = await getDocs(collection(db, "batches"));
-          for (const docSnap of batchesSnapshot.docs) {
-            await deleteDoc(doc(db, "batches", docSnap.id));
-          }
-        } catch (err) {
-          console.error("Erro ao limpar lotes no Firestore:", err);
-        }
-      }
     }
   };
 
-  const handleClearAllData = async () => {
-    if (confirm('Atenção: Isso restaurará todos os dados originais do PCP no servidor da nuvem. Deseja continuar?')) {
+  const handleClearAllData = () => {
+    if (confirm('Atenção: Isso restaurará todos os dados originais de fábrica do PCP para esta conta. Deseja continuar?')) {
       if (confirm('Você tem certeza absoluta? Essa ação não pode ser desfeita e irá sobrescrever os dados ativos da fábrica.')) {
         setRecipes(INITIAL_RECIPES);
         setPreventatives(INITIAL_PREVENTATIVES);
         setBatches(getInitialBatches());
         setDeviations([]);
-        setEnvaseLinesCount(3);
+        setScaleCounts(DEFAULT_SCALE_COUNTS);
+        setCustomAssets(getAssetsPool(DEFAULT_SCALE_COUNTS));
+        setCustomScalesList([]);
+        setCustomScaleLabels(DEFAULT_SCALE_LABELS_MAP);
+        setEnvaseLinesCount(DEFAULT_SCALE_COUNTS.envaseCount);
         setSetupTimes({
           'Erlenmeyer': 0,
           'Balão': 0,
@@ -572,48 +380,6 @@ export default function BacterialGanttModule() {
         });
         setPlanningErrors([]);
         setActiveTab('gantt');
-
-        if (databaseId) {
-          try {
-            const db = getTenantDb();
-            const recipesSnapshot = await getDocs(collection(db, "recipes"));
-            for (const d of recipesSnapshot.docs) await deleteDoc(doc(db, "recipes", d.id));
-            for (const r of INITIAL_RECIPES) await setDoc(doc(db, "recipes", r.id), r);
-
-            const prevSnapshot = await getDocs(collection(db, "preventatives"));
-            for (const d of prevSnapshot.docs) await deleteDoc(doc(db, "preventatives", d.id));
-            for (const p of INITIAL_PREVENTATIVES) await setDoc(doc(db, "preventatives", p.id), p);
-
-            const batchesSnapshot = await getDocs(collection(db, "batches"));
-            for (const d of batchesSnapshot.docs) await deleteDoc(doc(db, "batches", d.id));
-            const initialBatches = getInitialBatches();
-            for (const b of initialBatches) await setDoc(doc(db, "batches", b.id), b);
-
-            const devSnapshot = await getDocs(collection(db, "deviations"));
-            for (const d of devSnapshot.docs) await deleteDoc(doc(db, "deviations", d.id));
-
-            await setDoc(doc(db, "configs", "settings"), {
-              shiftConfig: {
-                shifts: [
-                  { id: 'sh-1', name: '1º Turno (Seg a Sex)', startHour: '06:00', endHour: '14:00', workDays: [1, 2, 3, 4, 5] },
-                  { id: 'sh-2', name: '1º Turno (Ter a Sáb)', startHour: '06:00', endHour: '14:00', workDays: [2, 3, 4, 5, 6] },
-                  { id: 'sh-3', name: '2º Turno (Seg a Sex)', startHour: '14:00', endHour: '22:00', workDays: [1, 2, 3, 4, 5] }
-                ]
-              },
-              setupTimes: {
-                'Erlenmeyer': 0,
-                'Balão': 0,
-                '100L': 4,
-                '500L': 6,
-                '3000_5000L': 8,
-                'Envase': 4
-              },
-              envaseLinesCount: 3
-            });
-          } catch (err) {
-            console.error("Erro ao resetar fábrica no Firestore:", err);
-          }
-        }
       }
     }
   };
@@ -673,11 +439,11 @@ export default function BacterialGanttModule() {
       const targetMonthEndMs = new Date(year, monthIndex + 1, 0, 23, 59, 59).getTime();
 
       const filterByMonth = (batchList: Batch[]) => batchList.filter(b => {
-        const envaseStep = b.steps.find(s => s.scaleType === 'Envase');
-        if (!envaseStep) return false;
-        const envaseStartMs = new Date(envaseStep.startDateTime).getTime();
-        const envaseEndMs = new Date(envaseStep.endDateTime).getTime();
-        return envaseEndMs >= targetMonthStartMs && envaseStartMs <= targetMonthEndMs;
+        const endStep = getConclusiveStep(b, recipe);
+        if (!endStep) return false;
+        const stepStartMs = new Date(endStep.startDateTime).getTime();
+        const stepEndMs = new Date(endStep.endDateTime).getTime();
+        return stepEndMs >= targetMonthStartMs && stepStartMs <= targetMonthEndMs;
       });
 
       inShiftToSave = filterByMonth(result.scheduledBatches);
@@ -692,16 +458,6 @@ export default function BacterialGanttModule() {
 
     if (inShiftToSave.length > 0) {
       setBatches(prev => [...prev, ...inShiftToSave]);
-      if (databaseId) {
-        try {
-          const db = getTenantDb();
-          for (const b of inShiftToSave) {
-            await setDoc(doc(db, "batches", b.id), b);
-          }
-        } catch (err) {
-          console.error("Erro ao salvar lotes automáticos no Firestore:", err);
-        }
-      }
     }
 
     if (outOfShiftToSave.length > 0) {
@@ -717,8 +473,10 @@ export default function BacterialGanttModule() {
       setPlanningErrors([]);
     }
 
-    const targetMonthIdx = new Date(plannerStart).getMonth();
-    setSafeStorage('pcp_gantt_active_month', String(targetMonthIdx));
+    setFocusDateRequest({
+      dateIso: inShiftToSave[0]?.startDateTime || plannerStart,
+      token: Date.now()
+    });
   };
 
   const handleAutoPlanMix = async (e: React.FormEvent) => {
@@ -823,11 +581,11 @@ export default function BacterialGanttModule() {
         const targetMonthEndMs = new Date(year, monthIndex + 1, 0, 23, 59, 59).getTime();
 
         const filterByMonth = (batchList: Batch[]) => batchList.filter(b => {
-          const envaseStep = b.steps.find(s => s.scaleType === 'Envase');
-          if (!envaseStep) return false;
-          const envaseStartMs = new Date(envaseStep.startDateTime).getTime();
-          const envaseEndMs = new Date(envaseStep.endDateTime).getTime();
-          return envaseEndMs >= targetMonthStartMs && envaseStartMs <= targetMonthEndMs;
+          const endStep = getConclusiveStep(b, recipe);
+          if (!endStep) return false;
+          const stepStartMs = new Date(endStep.startDateTime).getTime();
+          const stepEndMs = new Date(endStep.endDateTime).getTime();
+          return stepEndMs >= targetMonthStartMs && stepStartMs <= targetMonthEndMs;
         });
 
         inShiftToSave = filterByMonth(result.scheduledBatches);
@@ -857,8 +615,6 @@ export default function BacterialGanttModule() {
 
       const allResBatches = [...result.scheduledBatches, ...result.outOfShiftBatches];
       if (allResBatches.length > 0) {
-        // Set search start for the next product in the mix to start immediately after the last batch's inoculation
-        // eliminating the 6-7 day lag caused by waiting for the final Envase step to end!
         const lastScheduledBatch = allResBatches[allResBatches.length - 1];
         const nextStartMs = new Date(lastScheduledBatch.startDateTime).getTime() + 60 * 60 * 1000;
         const pad = (n: number) => String(n).padStart(2, '0');
@@ -869,16 +625,6 @@ export default function BacterialGanttModule() {
 
     if (allInShiftBatches.length > 0) {
       setBatches(prev => [...prev, ...allInShiftBatches]);
-      if (databaseId) {
-        try {
-          const db = getTenantDb();
-          for (const b of allInShiftBatches) {
-            await setDoc(doc(db, "batches", b.id), b);
-          }
-        } catch (err) {
-          console.error("Erro ao salvar lotes do mix no Firestore:", err);
-        }
-      }
     }
 
     if (allOutOfShiftBatches.length > 0) {
@@ -894,11 +640,13 @@ export default function BacterialGanttModule() {
       setPlanningErrors([]);
     }
 
-    const targetMonthIdx = new Date(plannerStart).getMonth();
-    setSafeStorage('pcp_gantt_active_month', String(targetMonthIdx));
+    setFocusDateRequest({
+      dateIso: allInShiftBatches[0]?.startDateTime || plannerStart,
+      token: Date.now()
+    });
   };
 
-  const handleBypassErrorScheduling = async (err: PlanningErrorLog) => {
+  const handleBypassErrorScheduling = (err: PlanningErrorLog) => {
     const recipe = recipes.find(r => r.id === err.productId);
     if (!recipe) {
       alert('Produto associado não encontrado.');
@@ -921,95 +669,52 @@ export default function BacterialGanttModule() {
         customAssets
       );
 
+      const stepsWithOps = assignStepOpNumbers(candidateSteps, err.lotNumber);
+
       const newBatch: Batch = {
         id: `bypass-batch-${recipe.id}-${Date.now()}`,
         lotNumber: err.lotNumber,
         productId: recipe.id,
         startDateTime: startDateTime,
         transferIntervalHours: 0,
-        steps: candidateSteps
+        steps: stepsWithOps
       };
 
       setBatches(prev => [newBatch, ...prev]);
       setPlanningErrors(prev => prev.filter(e => e.id !== err.id));
-
-      if (databaseId) {
-        try {
-          await setDoc(doc(getTenantDb(), "batches", newBatch.id), newBatch);
-        } catch (e: any) {
-          console.error("Erro ao salvar lote autorizado no Firestore:", e);
-        }
-      }
     } catch (e: any) {
       alert(`Falha no sequenciamento físico: ${e.message || 'Colisão de recursos em reatores.'}`);
     }
   };
 
-  const handleAddDeviationLog = React.useCallback(async (log: DeviationLog) => {
-    const cleanLog = JSON.parse(JSON.stringify(log));
+  const handleAddDeviationLog = React.useCallback((log: DeviationLog) => {
     setDeviations(prev => [log, ...prev]);
-    const db = getActiveTenantDb();
-    if (db) {
-      try {
-        await setDoc(doc(db, "deviations", log.id), cleanLog);
-      } catch (e) {
-        console.error("Erro ao salvar desvio no Firestore:", e);
-      }
-    }
-  }, [getActiveTenantDb]);
+  }, [setDeviations]);
 
-  const handleDeleteDeviation = React.useCallback(async (id: string) => {
+  const handleDeleteDeviation = React.useCallback((id: string) => {
     setDeviations(prev => prev.filter(d => d.id !== id));
-    const db = getActiveTenantDb();
-    if (db) {
-      try {
-        await deleteDoc(doc(db, "deviations", id));
-      } catch (e) {
-        console.error("Erro ao deletar desvio no Firestore:", e);
-      }
-    }
-  }, [getActiveTenantDb]);
+  }, [setDeviations]);
 
-  const handleClearAllDeviations = async () => {
+  const handleClearAllDeviations = () => {
     if (confirm('Deseja realmente limpar permanentemente todo o histórico de desvios operacionais?')) {
       setDeviations([]);
       removeSafeStorage('pcp_deviations');
-      const db = getActiveTenantDb();
-      if (db) {
-        try {
-          const devSnapshot = await getDocs(collection(db, "deviations"));
-          for (const docSnap of devSnapshot.docs) {
-            await deleteDoc(doc(db, "deviations", docSnap.id));
-          }
-        } catch (err) {
-          console.error("Erro ao limpar desvios no Firestore:", err);
-        }
-      }
     }
   };
 
-  const handleUpdateBatches = React.useCallback(async (updatedBatches: Batch[]) => {
+  const handleUpdateBatches = React.useCallback((updatedBatches: Batch[]) => {
     setBatches(updatedBatches);
-    const db = getActiveTenantDb();
-    if (db) {
-      try {
-        for (const b of updatedBatches) {
-          await setDoc(doc(db, "batches", b.id), b);
-        }
-      } catch (e) {
-        console.error("Erro ao atualizar lotes no Firestore:", e);
-      }
-    }
-  }, [getActiveTenantDb]);
+  }, [setBatches]);
 
-  const handleDeleteCampaignBatches = React.useCallback(async (productId: string | 'all', monthIndex: number | 'all') => {
+  const handleDeleteCampaignBatches = React.useCallback((productId: string | 'all', monthIndex: number | 'all') => {
     const batchesToDelete = batches.filter(b => {
       if (productId !== 'all' && b.productId !== productId) return false;
 
       if (monthIndex !== 'all') {
-        const envaseStep = b.steps.find(s => s.scaleType === 'Envase') || b.steps[b.steps.length - 1];
-        if (!envaseStep) return false;
-        const d = new Date(envaseStep.startDateTime);
+        const recipe = recipes.find(r => r.id === b.productId);
+        const endStep = getConclusiveStep(b, recipe);
+        if (!endStep) return false;
+        const d = new Date(endStep.startDateTime);
         if (d.getMonth() !== monthIndex) return false;
       }
 
@@ -1022,22 +727,8 @@ export default function BacterialGanttModule() {
     }
 
     const idsToDelete = new Set(batchesToDelete.map(b => b.id));
-
-    // Remove from local state
     setBatches(prev => prev.filter(b => !idsToDelete.has(b.id)));
-
-    // Remove from Firestore if DB connected
-    if (databaseId) {
-      try {
-        const db = getTenantDb();
-        for (const b of batchesToDelete) {
-          await deleteDoc(doc(db, "batches", b.id));
-        }
-      } catch (err) {
-        console.error("Erro ao excluir lotes do Firestore:", err);
-      }
-    }
-  }, [batches, databaseId]);
+  }, [batches, recipes, setBatches]);
 
   const performAnalysis = async (restrictValue: boolean) => {
     let items: { recipe: ProductRecipe; targetVolume: number }[] = [];
@@ -1148,15 +839,18 @@ export default function BacterialGanttModule() {
             let batchesToCount = result.scheduledBatches;
             if (restrictValue) {
                batchesToCount = result.scheduledBatches.filter(b => {
-                 const envaseStep = b.steps.find(s => s.scaleType === 'Envase');
-                 if (!envaseStep) return false;
-                 const envaseStartMs = new Date(envaseStep.startDateTime).getTime();
-                 const envaseEndMs = new Date(envaseStep.endDateTime).getTime();
-                 return envaseEndMs >= targetMonthStartMs && envaseStartMs <= targetMonthEndMs;
+                 const endStep = getConclusiveStep(b, item.recipe);
+                 if (!endStep) return false;
+                 const stepStartMs = new Date(endStep.startDateTime).getTime();
+                 const stepEndMs = new Date(endStep.endDateTime).getTime();
+                 return stepEndMs >= targetMonthStartMs && stepStartMs <= targetMonthEndMs;
                });
             }
 
-            const itemScheduledVol = batchesToCount.length * item.recipe.yieldPerBatch;
+            const itemScheduledVol = batchesToCount.reduce(
+              (acc, b) => acc + getBatchYield(b, item.recipe, customAssets || envaseLinesCount),
+              0
+            );
             productDetails.push({
               recipeId: item.recipe.id,
               recipeName: item.recipe.name,
@@ -1304,7 +998,7 @@ export default function BacterialGanttModule() {
     setAnalyseResults([]);
   };
 
-  const handleApplySuggestion = async (sug: StartTimeSuggestion) => {
+  const handleApplySuggestion = (sug: StartTimeSuggestion) => {
     setPlannerStart(sug.startDateTime);
     setShowAnalyseModal(false);
 
@@ -1334,6 +1028,7 @@ export default function BacterialGanttModule() {
 
     let activePool = [...batches];
     let allNewBatches: Batch[] = [];
+    let allOutOfShiftBatches: Batch[] = [];
     let allErrors: PlanningErrorLog[] = [];
 
     const targetDate = new Date(plannerStart);
@@ -1342,9 +1037,36 @@ export default function BacterialGanttModule() {
     const targetMonthStartMs = new Date(year, monthIndex, 1, 0, 0, 0).getTime();
     const targetMonthEndMs = new Date(year, monthIndex + 1, 0, 23, 59, 59).getTime();
 
+    let customOpsList: string[] = [];
+    if (opNamingMode === 'custom_list' && customOpListInput.trim()) {
+      customOpsList = customOpListInput.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean);
+    }
+    const globalPrefix = opNamingMode === 'prefix' ? opPrefixInput : undefined;
+    let globalBatchOffset = 0;
+
     let currentCampaignStart = sug.startDateTime;
 
     items.forEach(item => {
+      const batchesNeeded = Math.ceil(item.targetVolume / item.recipe.yieldPerBatch);
+      let productCustomOps: string[] | undefined = undefined;
+      if (opNamingMode === 'custom_list' && customOpsList.length > 0) {
+        productCustomOps = customOpsList.slice(globalBatchOffset, globalBatchOffset + batchesNeeded);
+      }
+
+      let productPrefix: string | undefined = undefined;
+      if (opNamingMode === 'prefix' && globalPrefix && globalPrefix.trim()) {
+        const cleanPrefix = globalPrefix.trim();
+        const matchNumber = cleanPrefix.match(/^(.*?)(\d+)$/);
+        if (matchNumber) {
+          const prefixText = matchNumber[1];
+          const startNum = parseInt(matchNumber[2], 10) + globalBatchOffset;
+          const padLen = matchNumber[2].length;
+          productPrefix = `${prefixText}${String(startNum).padStart(padLen, '0')}`;
+        } else {
+          productPrefix = globalBatchOffset === 0 ? cleanPrefix : `${cleanPrefix}-${globalBatchOffset + 1}`;
+        }
+      }
+
       const result = generateAutomaticPlanning(
         item.recipe,
         item.targetVolume,
@@ -1354,24 +1076,33 @@ export default function BacterialGanttModule() {
         shiftConfig,
         setupTimes,
         envaseLinesCount,
-        undefined,
-        undefined,
+        productCustomOps,
+        productPrefix,
         customAssets
       );
 
-      let batchesToSave = result.scheduledBatches;
-      if (restrictToMonth) {
-        batchesToSave = result.scheduledBatches.filter(b => {
-          const envaseStep = b.steps.find(s => s.scaleType === 'Envase');
-          if (!envaseStep) return false;
-          const envaseStartMs = new Date(envaseStep.startDateTime).getTime();
-          return envaseStartMs >= targetMonthStartMs && envaseStartMs <= targetMonthEndMs;
-        });
-      }
+      const totalScheduledForItem = result.scheduledBatches.length + result.outOfShiftBatches.length;
+      globalBatchOffset += totalScheduledForItem > 0 ? totalScheduledForItem : batchesNeeded;
+
+      const filterByMonth = (batchList: Batch[]) => batchList.filter(b => {
+        const endStep = getConclusiveStep(b, item.recipe);
+        if (!endStep) return false;
+        const stepStartMs = new Date(endStep.startDateTime).getTime();
+        const stepEndMs = new Date(endStep.endDateTime).getTime();
+        return stepEndMs >= targetMonthStartMs && stepStartMs <= targetMonthEndMs;
+      });
+
+      const batchesToSave = restrictToMonth ? filterByMonth(result.scheduledBatches) : result.scheduledBatches;
+      const outOfShiftToSave = restrictToMonth ? filterByMonth(result.outOfShiftBatches) : result.outOfShiftBatches;
 
       if (batchesToSave.length > 0) {
         allNewBatches.push(...batchesToSave);
         activePool.push(...batchesToSave);
+      }
+
+      if (outOfShiftToSave.length > 0) {
+        allOutOfShiftBatches.push(...outOfShiftToSave);
+        activePool.push(...outOfShiftToSave);
       }
       
       if (result.errors.length > 0) {
@@ -1395,16 +1126,13 @@ export default function BacterialGanttModule() {
 
     if (allNewBatches.length > 0) {
       setBatches(prev => [...prev, ...allNewBatches]);
-      if (databaseId) {
-        try {
-          const db = getTenantDb();
-          for (const b of allNewBatches) {
-            await setDoc(doc(db, "batches", b.id), b);
-          }
-        } catch (err) {
-          console.error("Erro ao salvar lotes no Firestore:", err);
-        }
-      }
+    }
+
+    if (allOutOfShiftBatches.length > 0) {
+      setPendingShiftBypassModalData({
+        outOfShiftBatches: allOutOfShiftBatches,
+        errors: allErrors
+      });
     }
 
     if (allErrors.length > 0) {
@@ -1413,6 +1141,10 @@ export default function BacterialGanttModule() {
       setPlanningErrors([]);
     }
 
+    setFocusDateRequest({
+      dateIso: allNewBatches[0]?.startDateTime || sug.startDateTime,
+      token: Date.now()
+    });
     setActiveTab('gantt');
     alert(`Planejamento gerado com sucesso para início em ${formatFullDate(sug.startDateTime)}!`);
   };
@@ -1422,30 +1154,31 @@ export default function BacterialGanttModule() {
   const preventativesCount = preventatives.length;
   const formulasCount = recipes.length;
 
-  // Calculate conflicting batches in active timeline taking setups and envaser counts into account (memoized to eliminate typing delay)
+  // Calculate conflicting batches in active timeline taking setups and envaser counts into account
   const conflictBatchesCount = React.useMemo(() => {
     let count = 0;
     batches.forEach(b => {
       let hasBatchConflict = false;
-      for (const step of b.steps) {
-        const stepSetup = setupTimes[step.scaleType] || 0;
+      for (let sIdx = 0; sIdx < b.steps.length; sIdx++) {
+        if (b.isContaminated && sIdx === b.contaminatedStepIndex) continue;
+        const step = b.steps[sIdx];
+        const stepSetup = getEffectiveSetupHours(setupTimes, step.scaleType);
         const end1Setup = new Date(step.endDateTime).getTime() + stepSetup * 60 * 60 * 1000;
         const start1 = new Date(step.startDateTime).getTime();
         const normAssetId = normalizeAssetId(step.assetId, envaseLinesCount);
 
-        // Look for overlaps on other batches
         const overlapsWithBatch = batches.some(ob => 
           ob.id !== b.id && 
-          ob.steps.some(ost => {
+          ob.steps.some((ost, ostIdx) => {
+            if (ob.isContaminated && ostIdx === ob.contaminatedStepIndex) return false;
             if (normalizeAssetId(ost.assetId, envaseLinesCount) !== normAssetId) return false;
-            const ostSetup = setupTimes[ost.scaleType] || 0;
+            const ostSetup = getEffectiveSetupHours(setupTimes, ost.scaleType);
             const ostEndSetup = new Date(ost.endDateTime).getTime() + ostSetup * 60 * 60 * 1000;
             const ostStart = new Date(ost.startDateTime).getTime();
             return start1 < ostEndSetup && ostStart < end1Setup;
           })
         );
 
-        // Look for overlap with preventives
         const overlapsWithPrev = preventatives.some(p => {
           if (normalizeAssetId(p.assetId, envaseLinesCount) !== normAssetId) return false;
           const pStart = new Date(p.startDateTime).getTime();
@@ -1513,42 +1246,17 @@ export default function BacterialGanttModule() {
               {showConfigPanels ? 'Ocultar Painéis PCP' : 'Exibir Painéis PCP'}
             </button>
 
-            {user ? (
-              <div className="flex items-center gap-2">
-                <span className={`text-xs px-3 py-2 rounded-xl font-mono flex items-center gap-1.5 border ${
-                  tintedGlass
-                    ? 'bg-emerald-500/20 border-emerald-500/35 text-emerald-300'
-                    : 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                }`}>
-                  <CloudCheck size={14} />
-                  <span className="font-bold">{user.email}</span>
-                </span>
-                <button
-                  onClick={handleLogout}
-                  className={`px-3 py-2 rounded-xl text-xs font-bold transition-colors flex items-center gap-1 cursor-pointer border ${
-                    tintedGlass
-                      ? 'bg-rose-500/20 hover:bg-rose-500/30 border-rose-500/35 text-rose-200'
-                      : 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-700'
-                  }`}
-                  title="Desconectar Firebase"
-                >
-                  <XCircle size={13} /> Sair
-                </button>
-              </div>
-            ) : (
-              <button
-                onClick={() => setShowLoginModal(true)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer border ${
-                  tintedGlass
-                    ? 'bg-indigo-500/20 hover:bg-indigo-500/30 border-indigo-400/35 text-indigo-200'
-                    : 'bg-indigo-50 hover:bg-indigo-100 border-indigo-200 text-indigo-700'
-                }`}
-                title="Conectar ao Firebase Cloud"
-              >
-                <Cloud size={14} />
-                <span>Nuvem Firebase</span>
-              </button>
-            )}
+            <span
+              className={`text-xs px-3.5 py-2 rounded-xl font-semibold flex items-center gap-1.5 border select-none ${
+                tintedGlass
+                  ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300'
+                  : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+              }`}
+              title="Dados sincronizados automaticamente com o banco multi-tenant Aptis Cloud"
+            >
+              <CloudCheck size={14} />
+              <span>Aptis Cloud Ativa</span>
+            </span>
 
             <button
               onClick={handleClearAllData}
@@ -1761,7 +1469,7 @@ export default function BacterialGanttModule() {
                 </div>
                 <button
                   onClick={() => setShowConfigPanels(!showConfigPanels)}
-                  className="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-650 hover:text-slate-800 rounded-lg text-xs font-bold transition-all flex items-center gap-1 cursor-pointer border border-slate-200 shadow-3xs"
+                  className="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-slate-800 rounded-lg text-xs font-bold transition-all flex items-center gap-1 cursor-pointer border border-slate-200 shadow-2xs"
                   title={showConfigPanels ? "Minimizar painéis de configuração" : "Expandir painéis de configuração"}
                 >
                   {showConfigPanels ? (
@@ -1800,7 +1508,7 @@ export default function BacterialGanttModule() {
                     
                     <div className="space-y-4 mt-4 max-h-[450px] overflow-y-auto pr-1" id="shifts-list-container">
                       {shiftConfig.shifts.map((sh) => (
-                        <div key={sh.id} className="p-3 bg-slate-50 border border-slate-205 rounded-xl space-y-3 relative">
+                        <div key={sh.id} className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-3 relative">
                           {/* Name and delete */}
                           <div className="flex items-center justify-between gap-2">
                             <input
@@ -1915,7 +1623,7 @@ export default function BacterialGanttModule() {
                         className={`text-xs font-bold pb-1 cursor-pointer transition-all ${
                           planningModeTab === 'single'
                             ? 'text-indigo-600 border-b-2 border-indigo-600'
-                            : 'text-slate-400 hover:text-slate-650'
+                            : 'text-slate-400 hover:text-slate-600'
                         }`}
                       >
                         Lote Único
@@ -1926,7 +1634,7 @@ export default function BacterialGanttModule() {
                         className={`text-xs font-bold pb-1 cursor-pointer transition-all ${
                           planningModeTab === 'mix'
                             ? 'text-indigo-600 border-b-2 border-indigo-600'
-                            : 'text-slate-400 hover:text-slate-650'
+                            : 'text-slate-400 hover:text-slate-600'
                         }`}
                       >
                         Mix de Produtos
@@ -1949,7 +1657,7 @@ export default function BacterialGanttModule() {
                         {/* Data inicial do plano */}
                         <div className="space-y-1.5 col-span-2 sm:col-span-1">
                           <div className="flex justify-between items-center">
-                            <label className="text-[10px] font-bold text-slate-450 uppercase tracking-widest block">Data Início da Campanha (Comum)</label>
+                            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest block">Data Início da Campanha (Comum)</label>
                             <button
                               type="button"
                               onClick={() => setPlannerStart(getTodayDateTimeStr('08:00'))}
@@ -1980,9 +1688,9 @@ export default function BacterialGanttModule() {
                             id="use-lead-time-mix"
                             checked={useLeadTimePlanning}
                             onChange={(e) => setUseLeadTimePlanning(e.target.checked)}
-                            className="w-3.5 h-3.5 rounded text-indigo-650 focus:ring-indigo-500 cursor-pointer"
+                            className="w-3.5 h-3.5 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
                           />
-                          <label htmlFor="use-lead-time-mix" className="text-[10px] font-black text-slate-750 cursor-pointer select-none">
+                          <label htmlFor="use-lead-time-mix" className="text-[10px] font-black text-slate-700 cursor-pointer select-none">
                             Ajustar início pelo Lead-Time (antecipa Erlen para envasar na data escolhida e restringe ao mês útil)
                           </label>
                         </div>
@@ -2147,7 +1855,7 @@ export default function BacterialGanttModule() {
                       <div className="grid grid-cols-2 gap-4">
                         {/* Product select */}
                         <div className="space-y-1.5 col-span-2 sm:col-span-1">
-                          <label className="text-[10px] font-bold text-slate-450 uppercase tracking-widest block">Selecionar Produto</label>
+                          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest block">Selecionar Produto</label>
                           <select
                             value={plannerRecipeId}
                             onChange={(e) => setPlannerRecipeId(e.target.value)}
@@ -2164,7 +1872,7 @@ export default function BacterialGanttModule() {
 
                         {/* Meta volume */}
                         <div className="space-y-1.5 col-span-2 sm:col-span-1">
-                          <label className="text-[10px] font-bold text-slate-450 uppercase tracking-widest block">Meta Mensal (L / Doses)</label>
+                          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest block">Meta Mensal (L / Doses)</label>
                           <div className="relative">
                             <input
                               type="number"
@@ -2183,7 +1891,7 @@ export default function BacterialGanttModule() {
                         {/* Data inicial do plano */}
                         <div className="space-y-1.5 col-span-2 sm:col-span-1">
                           <div className="flex justify-between items-center">
-                            <label className="text-[10px] font-bold text-slate-450 uppercase tracking-widest block">Data Início da Campanha</label>
+                            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest block">Data Início da Campanha</label>
                             <button
                               type="button"
                               onClick={() => setPlannerStart(getTodayDateTimeStr('08:00'))}
@@ -2209,9 +1917,9 @@ export default function BacterialGanttModule() {
                             id="use-lead-time-single"
                             checked={useLeadTimePlanning}
                             onChange={(e) => setUseLeadTimePlanning(e.target.checked)}
-                            className="w-3.5 h-3.5 rounded text-indigo-650 focus:ring-indigo-500 cursor-pointer"
+                            className="w-3.5 h-3.5 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
                           />
-                          <label htmlFor="use-lead-time-single" className="text-[10px] font-black text-slate-750 cursor-pointer select-none">
+                          <label htmlFor="use-lead-time-single" className="text-[10px] font-black text-slate-700 cursor-pointer select-none">
                             Ajustar início pelo Lead-Time (antecipa Erlen para envasar na data escolhida e restringe ao mês útil)
                           </label>
                         </div>
@@ -2323,10 +2031,10 @@ export default function BacterialGanttModule() {
                     <div className="space-y-4 mt-4">
                       {/* Setup/CIP post batch timings per Equipment scale */}
                       <div className="space-y-3">
-                        <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Tempos de Setup / Preparação (CIP) pôs lote</label>
+                        <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Tempos de Setup / Preparação (CIP) pós-lote</label>
                         <div className="grid grid-cols-2 gap-3 text-xs">
-                          {Object.keys(setupTimes).map((scKey) => {
-                            const label = scKey === '3000_5000L' ? 'Tanque 5kL' : scKey === 'Envase' ? 'Envase' : `Biorr. ${scKey}`;
+                          {Array.from(new Set([...Object.keys(setupTimes), ...customScalesList])).map((scKey) => {
+                            const label = scKey === '3000_5000L' ? 'Tanque 3kL/5kL' : scKey === 'Envase' ? 'Envase' : `Biorr. ${scKey}`;
                             return (
                               <div key={scKey} className="flex flex-col gap-1">
                                 <span className="text-[9px] font-bold text-slate-500 uppercase tracking-tight">{label}</span>
@@ -2335,12 +2043,12 @@ export default function BacterialGanttModule() {
                                     type="number"
                                     min="0"
                                     max="48"
-                                    value={setupTimes[scKey as ScaleType]}
+                                    value={setupTimes[scKey as ScaleType] ?? 0}
                                     onChange={(e) => {
                                       const val = Math.max(0, parseInt(e.target.value) || 0);
                                       setSetupTimes(prev => ({ ...prev, [scKey]: val }));
                                     }}
-                                    className="w-16 px-2 py-1 text-center bg-slate-50 border border-slate-205 rounded text-xs font-mono font-bold"
+                                    className="w-16 px-2 py-1 text-center bg-slate-50 border border-slate-200 rounded text-xs font-mono font-bold"
                                   />
                                   <span className="text-[10px] text-slate-400">h</span>
                                 </div>
@@ -2367,6 +2075,12 @@ export default function BacterialGanttModule() {
                   onAddAsset={handleAddAsset}
                   onDeleteAsset={handleDeleteAsset}
                   onResetAssets={handleResetAssets}
+                  customScalesList={customScalesList}
+                  onUpdateCustomScales={setCustomScalesList}
+                  customScaleLabels={customScaleLabels}
+                  onUpdateCustomScaleLabels={setCustomScaleLabels}
+                  onDeleteScaleAssets={(scale) => setCustomAssets(prev => prev.filter(a => a.scaleType !== scale))}
+                  tintedGlass={tintedGlass}
                 />
 
               </div>
@@ -2383,7 +2097,7 @@ export default function BacterialGanttModule() {
                     <button
                       type="button"
                       onClick={() => setPlanningErrors([])}
-                      className="p-1 text-rose-500 hover:text-rose-900 hover:bg-rose-150/70 rounded-lg transition-colors cursor-pointer shrink-0"
+                      className="p-1 text-rose-500 hover:text-rose-900 hover:bg-rose-100 rounded-lg transition-colors cursor-pointer shrink-0"
                       title="Fechar e dispensar aviso de gargalos"
                     >
                       <X size={16} />
@@ -2432,6 +2146,9 @@ export default function BacterialGanttModule() {
                   deviations={deviations}
                   planningErrors={planningErrors}
                   onDeleteCampaignBatches={handleDeleteCampaignBatches}
+                  focusDateRequest={focusDateRequest}
+                  customScaleLabels={customScaleLabels}
+                  tintedGlass={tintedGlass}
                 />
               </div>
 
@@ -2448,6 +2165,7 @@ export default function BacterialGanttModule() {
               envaseLinesCount={envaseLinesCount}
               setupTimes={setupTimes}
               customAssets={customAssets}
+              tintedGlass={tintedGlass}
             />
           )}
 
@@ -2457,6 +2175,9 @@ export default function BacterialGanttModule() {
               onSaveRecipe={handleSaveRecipe}
               onDeleteRecipe={handleDeleteRecipe}
               customAssets={customAssets}
+              customScales={customScalesList}
+              onUpdateCustomScales={setCustomScalesList}
+              tintedGlass={tintedGlass}
             />
           )}
 
@@ -2531,7 +2252,7 @@ export default function BacterialGanttModule() {
                   {deviations.length > 0 && (
                     <button
                       onClick={handleClearAllDeviations}
-                      className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 border border-rose-250 rounded-lg text-rose-600 text-xs font-bold transition-all flex items-center gap-1 cursor-pointer"
+                      className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg text-rose-600 text-xs font-bold transition-all flex items-center gap-1 cursor-pointer"
                     >
                       <Trash2 size={13} /> Limpar Ocorrências
                     </button>
@@ -2560,15 +2281,15 @@ export default function BacterialGanttModule() {
                         typeBadge = 'bg-rose-50 text-rose-700 border-rose-200';
                         typeLabel = 'Contaminação';
                       } else if (dev.type === 'DELAY' || dev.type === 'atraso / reprogramado') {
-                        typeBadge = 'bg-amber-50 text-amber-700 border-amber-250';
+                        typeBadge = 'bg-amber-50 text-amber-700 border-amber-200';
                         typeLabel = 'Ajuste de Horário';
                       } else if (dev.type === 'ROUTE_CHANGE' || dev.type === 'troca de rota') {
-                        typeBadge = 'bg-indigo-50 text-indigo-700 border-indigo-250';
+                        typeBadge = 'bg-indigo-50 text-indigo-700 border-indigo-200';
                         typeLabel = 'Troca de Rota';
                       }
 
                       const displayCategory = dev.category || dev.reason || 'Geral';
-                      let categoryBadge = 'bg-slate-50 border border-slate-200 text-slate-750';
+                      let categoryBadge = 'bg-slate-50 border border-slate-200 text-slate-700';
                       if (displayCategory === 'Biológico') categoryBadge = 'bg-teal-50 border border-teal-200 text-teal-800';
                       else if (displayCategory === 'Mecânico') categoryBadge = 'bg-cyan-50 border border-cyan-200 text-cyan-800';
                       else if (displayCategory === 'Operacional') categoryBadge = 'bg-slate-50 border border-slate-200 text-slate-700';
@@ -2592,7 +2313,7 @@ export default function BacterialGanttModule() {
                               Lote de Produção: <strong className="text-slate-800">{dev.lotNumber}</strong> • Produto: <span className="font-bold">{dev.productName}</span>
                             </p>
 
-                            <div className="bg-slate-50/70 p-3 rounded-lg border border-slate-150 leading-relaxed text-slate-600 max-w-4xl text-[11px]">
+                            <div className="bg-slate-50/70 p-3 rounded-lg border border-slate-200 leading-relaxed text-slate-600 max-w-4xl text-[11px]">
                               {dev.notes}
                             </div>
                           </div>
@@ -2623,360 +2344,357 @@ export default function BacterialGanttModule() {
         © 2026 Aptis Sequenciador • Planejamento e Controle de Produção de Lotes de Multiplicação Bacteriana • Aptis Industrial Suite
       </footer>
 
-      {showAnalyseModal && (
-        <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fadeIn">
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-2xl w-full max-h-[85vh] overflow-hidden flex flex-col">
-            {/* Header */}
-            <div className="p-6 border-b border-slate-100 flex items-center justify-between shrink-0 bg-slate-50">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center shadow-3xs">
-                  <PlayCircle size={20} className="animate-pulse" />
-                </div>
-                <div>
-                  <h3 className="font-extrabold text-slate-800 text-sm uppercase tracking-wider">Otimizador de Início Mensal (APS)</h3>
-                  <p className="text-[11px] text-slate-450 font-medium mt-0.5">
-                    Meta de volume analisada: <span className="font-bold text-slate-700">{analyseMetaVolume.toLocaleString('pt-BR')} L</span>
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setShowAnalyseModal(false)}
-                className="text-slate-400 hover:text-slate-650 p-1.5 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
-              >
-                <XCircle size={20} />
-              </button>
-            </div>
-
-            {/* Toggle bar for Month boundary constraint */}
-            <div className="px-6 py-3 bg-indigo-50/50 border-b border-slate-100 flex items-center justify-between shrink-0 select-none">
-              <span className="text-[11px] text-slate-500 font-bold flex items-center gap-1.5">
-                <Sliders size={12} className="text-indigo-500" /> Restringir Produção ao Mês Selecionado:
-              </span>
-              <label className="relative inline-flex items-center cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={restrictToMonth}
-                  onChange={(e) => handleToggleRestrict(e.target.checked)}
-                  className="sr-only peer"
-                />
-                <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-indigo-600"></div>
-                <span className="ml-2 text-[10px] font-bold text-slate-700 uppercase tracking-tight">
-                  {restrictToMonth ? 'Restringir ao Mês Ativo' : 'Sem Restrição (Campanha Completa)'}
-                </span>
-              </label>
-            </div>
-
-            {/* Content */}
-            <div className="p-6 overflow-y-auto flex-1 space-y-4">
-              {isAnalysing ? (
-                <div className="flex flex-col items-center justify-center py-16 space-y-4">
-                  <div className="w-12 h-12 border-4 border-slate-200 border-t-indigo-600 rounded-full animate-spin"></div>
-                  <div className="text-center space-y-2 w-full max-w-xs">
-                    <p className="text-xs font-bold text-slate-705">Varrendo o calendário mensal... {analyseProgress}%</p>
-                    <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden shadow-3xs p-0.5">
-                      <div className="bg-indigo-600 h-full rounded-full transition-all duration-300" style={{ width: `${analyseProgress}%` }}></div>
-                    </div>
-                    <p className="text-[10px] text-slate-400 font-medium">Simulando reatores, setups de CIP, escalas e preventivas em tempo real.</p>
+      {showAnalyseModal && typeof document !== 'undefined' && createPortal(
+        <div className={`bacterial-gantt-portal ${tintedGlass ? 'aptis-mode-dark' : 'aptis-mode-light'}`}>
+          <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center z-[9999] p-4 animate-fadeIn font-sans">
+            <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-2xl w-full max-h-[85vh] overflow-hidden flex flex-col">
+              {/* Header */}
+              <div className="p-6 border-b border-slate-100 flex items-center justify-between shrink-0 bg-slate-50">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center shadow-2xs">
+                    <PlayCircle size={20} className="animate-pulse" />
                   </div>
-                </div>
-              ) : !hasRunAnalysis ? (
-                <div className="py-12 flex flex-col items-center justify-center text-center space-y-4">
-                  <div className="w-16 h-16 bg-indigo-50 border border-indigo-100 text-indigo-600 rounded-2xl flex items-center justify-center text-3xl shadow-3xs animate-bounce">
-                    ⚡
-                  </div>
-                  <div className="space-y-1.5 max-w-md">
-                    <h4 className="font-extrabold text-slate-800 text-sm uppercase tracking-wider">Pronto para Iniciar a Varredura</h4>
-                    <p className="text-[11px] text-slate-450 font-medium leading-relaxed">
-                      Ajuste os parâmetros de restrição mensal na barra acima. O otimizador simulará mais de 350 cenários bi-horários de partida (24/7) para encontrar as melhores datas e otimizar setups de CIP e reatores sem travar a tela.
+                  <div>
+                    <h3 className="font-extrabold text-slate-800 text-sm uppercase tracking-wider">Otimizador de Início Mensal (APS)</h3>
+                    <p className="text-[11px] text-slate-500 font-medium mt-0.5">
+                      Meta de volume analisada: <span className="font-bold text-slate-700">{analyseMetaVolume.toLocaleString('pt-BR')} L</span>
                     </p>
                   </div>
-                  <button
-                    onClick={() => {
-                      setHasRunAnalysis(true);
-                      performAnalysis(restrictToMonth);
-                    }}
-                    className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition-all shadow-md hover:scale-[1.02] cursor-pointer"
-                  >
-                    Executar Análise de Cenários
-                  </button>
                 </div>
-              ) : (
-                <>
-                  {analyseResults.length === 0 ? (
-                    <div className="p-5 bg-rose-50 border border-rose-150 rounded-2xl text-center space-y-3">
-                      <p className="text-xs font-bold text-rose-700">Nenhum ponto de início viável encontrado</p>
-                      <p className="text-[10px] text-rose-600 leading-normal">
-                        O volume solicitado ou as restrições físicas (capacidade dos ativos ou preventivas) impedem que qualquer lote seja concluído neste mês sob o cenário atual.
-                      </p>
-                      <button
-                        onClick={() => {
-                          setHasRunAnalysis(true);
-                          performAnalysis(restrictToMonth);
-                        }}
-                        className="px-4 py-2 bg-white border border-rose-200 text-rose-700 text-xs font-bold rounded-lg transition-all shadow-3xs cursor-pointer hover:bg-rose-100/50"
-                      >
-                        Tentar Novamente
-                      </button>
+                <button
+                  onClick={() => setShowAnalyseModal(false)}
+                  className="text-slate-400 hover:text-slate-600 p-1.5 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+                >
+                  <XCircle size={20} />
+                </button>
+              </div>
+
+              {/* Toggle bar for Month boundary constraint */}
+              <div className="px-6 py-3 bg-indigo-50/50 border-b border-slate-100 flex items-center justify-between shrink-0 select-none">
+                <span className="text-[11px] text-slate-500 font-bold flex items-center gap-1.5">
+                  <Sliders size={12} className="text-indigo-500" /> Restringir Produção ao Mês Selecionado:
+                </span>
+                <label className="relative inline-flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={restrictToMonth}
+                    onChange={(e) => handleToggleRestrict(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-indigo-600"></div>
+                  <span className="ml-2 text-[10px] font-bold text-slate-700 uppercase tracking-tight">
+                    {restrictToMonth ? 'Restringir ao Mês Ativo' : 'Sem Restrição (Campanha Completa)'}
+                  </span>
+                </label>
+              </div>
+
+              {/* Content */}
+              <div className="p-6 overflow-y-auto flex-1 space-y-4">
+                {isAnalysing ? (
+                  <div className="flex flex-col items-center justify-center py-16 space-y-4">
+                    <div className="w-12 h-12 border-4 border-slate-200 border-t-indigo-600 rounded-full animate-spin"></div>
+                    <div className="text-center space-y-2 w-full max-w-xs">
+                      <p className="text-xs font-bold text-slate-700">Varrendo o calendário mensal... {analyseProgress}%</p>
+                      <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden shadow-2xs p-0.5">
+                        <div className="bg-indigo-600 h-full rounded-full transition-all duration-300" style={{ width: `${analyseProgress}%` }}></div>
+                      </div>
+                      <p className="text-[10px] text-slate-400 font-medium">Simulando reatores, setups de CIP, escalas e preventivas em tempo real.</p>
                     </div>
-                  ) : (
-                    <div className="space-y-3.5">
-                      <div className="flex justify-between items-center mb-1">
-                        <p className="text-[10px] uppercase tracking-wider font-extrabold text-slate-400">Opções de Início Recomendadas:</p>
+                  </div>
+                ) : !hasRunAnalysis ? (
+                  <div className="py-12 flex flex-col items-center justify-center text-center space-y-4">
+                    <div className="w-16 h-16 bg-indigo-50 border border-indigo-100 text-indigo-600 rounded-2xl flex items-center justify-center text-3xl shadow-2xs animate-bounce">
+                      ⚡
+                    </div>
+                    <div className="space-y-1.5 max-w-md">
+                      <h4 className="font-extrabold text-slate-800 text-sm uppercase tracking-wider">Pronto para Iniciar a Varredura</h4>
+                      <p className="text-[11px] text-slate-500 font-medium leading-relaxed">
+                        Ajuste os parâmetros de restrição mensal na barra acima. O otimizador simulará cenários ao longo do mês para encontrar as melhores datas de partida e otimizar setups de CIP e reatores sem travar a tela.
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => {
+                        setHasRunAnalysis(true);
+                        performAnalysis(restrictToMonth);
+                      }}
+                      className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl transition-all shadow-md hover:scale-[1.02] cursor-pointer"
+                    >
+                      Executar Análise de Cenários
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    {analyseResults.length === 0 ? (
+                      <div className="p-5 bg-rose-50 border border-rose-200 rounded-2xl text-center space-y-3">
+                        <p className="text-xs font-bold text-rose-700">Nenhum ponto de início viável encontrado</p>
+                        <p className="text-[10px] text-rose-600 leading-normal">
+                          O volume solicitado ou as restrições físicas (capacidade dos ativos ou preventivas) impedem que qualquer lote seja concluído neste mês sob o cenário atual.
+                        </p>
                         <button
                           onClick={() => {
                             setHasRunAnalysis(true);
                             performAnalysis(restrictToMonth);
                           }}
-                          className="text-[10px] text-indigo-600 font-extrabold hover:underline"
+                          className="px-4 py-2 bg-white border border-rose-200 text-rose-700 text-xs font-bold rounded-lg transition-all shadow-2xs cursor-pointer hover:bg-rose-100/50"
                         >
-                          Recalcular Cenários
+                          Tentar Novamente
                         </button>
                       </div>
-                      {analyseResults.map((sug, idx) => {
-                        const percent = Math.min(100, Math.round((sug.volumeScheduled / analyseMetaVolume) * 100));
-                        const isPerfect = percent === 100;
-                        const missingVolume = analyseMetaVolume - sug.volumeScheduled;
-
-                        return (
-                          <div
-                            key={sug.startDateTime}
-                            className={`p-4 border rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-4 transition-all hover:shadow-xs ${
-                              idx === 0
-                                ? 'bg-indigo-50/20 border-indigo-150 shadow-3xs'
-                                : 'bg-slate-50/50 border-slate-200'
-                            }`}
+                    ) : (
+                      <div className="space-y-3.5">
+                        <div className="flex justify-between items-center mb-1">
+                          <p className="text-[10px] uppercase tracking-wider font-extrabold text-slate-400">Opções de Início Recomendadas:</p>
+                          <button
+                            onClick={() => {
+                              setHasRunAnalysis(true);
+                              performAnalysis(restrictToMonth);
+                            }}
+                            className="text-[10px] text-indigo-600 font-extrabold hover:underline cursor-pointer"
                           >
-                            <div className="space-y-3 flex-1">
-                              {/* Option badge */}
-                              <div className="flex items-center gap-2">
-                                <span className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full ${
-                                  idx === 0
-                                    ? 'bg-indigo-600 text-white'
-                                    : 'bg-slate-200 text-slate-600'
-                                }`}>
-                                  {idx === 0 ? '🏆 Opção Ideal' : `${idx + 1}ª Sugestão`}
-                                </span>
+                            Recalcular Cenários
+                          </button>
+                        </div>
+                        {analyseResults.map((sug, idx) => {
+                          const percent = Math.min(100, Math.round((sug.volumeScheduled / analyseMetaVolume) * 100));
+                          const isPerfect = percent === 100;
+                          const missingVolume = Math.max(0, analyseMetaVolume - sug.volumeScheduled);
 
-                                {sug.requiresBypass ? (
-                                  <span className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 flex items-center gap-0.5">
-                                    ⚠️ Horas Extras ({sug.errorsCount})
-                                  </span>
-                                ) : (
-                                  <span className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                                    ✅ Turno Padrão
-                                  </span>
-                                )}
-                              </div>
-
-                              {/* Dates */}
-                              <div className="grid grid-cols-2 gap-2 text-xs">
-                                <div>
-                                  <span className="text-[9px] text-slate-400 font-bold block uppercase tracking-wider">Início</span>
-                                  <span className="font-bold text-slate-700">{formatFullDate(sug.startDateTime)}</span>
-                                </div>
-                                <div>
-                                  <span className="text-[9px] text-slate-400 font-bold block uppercase tracking-wider">Previsão Fim</span>
-                                  <span className="font-bold text-slate-700">{formatFullDate(sug.endDateTime)}</span>
-                                </div>
-                              </div>
-
-                              {/* Progress bar */}
-                              <div className="space-y-1">
-                                <div className="flex items-center justify-between text-[10px] font-bold text-slate-500">
-                                  <span>Volume Total Encaixado:</span>
-                                  <span className={isPerfect ? 'text-emerald-600 font-mono' : 'text-slate-700 font-mono'}>
-                                    {sug.volumeScheduled.toLocaleString('pt-BR')} L <span className="text-[9px] text-slate-400 font-normal">({percent}% da Meta de {analyseMetaVolume.toLocaleString('pt-BR')} L)</span>
-                                  </span>
-                                </div>
-                                <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden">
-                                  <div
-                                    className={`h-full transition-all duration-500 ${isPerfect ? 'bg-emerald-500' : 'bg-amber-500'}`}
-                                    style={{ width: `${percent}%` }}
-                                  ></div>
-                                </div>
-                                {!isPerfect && (
-                                  <p className="text-[9px] font-semibold text-rose-500">
-                                    *Faltariam {missingVolume.toLocaleString('pt-BR')} L para atingir a meta total neste período.
-                                  </p>
-                                )}
-                              </div>
-
-                              {/* Per-Product Breakdown Grid for Mix */}
-                              {sug.productDetails && sug.productDetails.length > 0 && (
-                                <div className="mt-2.5 pt-2 border-t border-slate-200/80 space-y-1.5">
-                                  <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 font-mono block">
-                                    Detalhamento de Encaixe por Produto:
-                                  </span>
-                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                                    {sug.productDetails.map(pDetail => {
-                                      const pPercent = pDetail.targetVolume > 0 
-                                        ? Math.min(100, Math.round((pDetail.scheduledVolume / pDetail.targetVolume) * 100))
-                                        : 100;
-                                      const colorOb = COLOR_OPTIONS.find(o => o.value === pDetail.color) || COLOR_OPTIONS[0];
-                                      const pMissing = pDetail.targetVolume - pDetail.scheduledVolume;
-
-                                      return (
-                                        <div key={pDetail.recipeId} className="flex items-center justify-between p-2 bg-white rounded-lg border border-slate-200/80 text-[11px] shadow-3xs">
-                                          <div className="flex items-center gap-1.5 truncate mr-2">
-                                            <span className={`w-2 h-2 rounded-full ${colorOb.bg} border ${colorOb.border} shrink-0`}></span>
-                                            <span className="font-bold text-slate-800 truncate">{pDetail.recipeName}</span>
-                                          </div>
-                                          <div className="text-right font-mono text-[10px] shrink-0">
-                                            <div className="font-bold text-slate-700">
-                                              {pDetail.scheduledVolume.toLocaleString('pt-BR')} L <span className="text-slate-400 font-normal">/ {pDetail.targetVolume.toLocaleString('pt-BR')} L</span>
-                                            </div>
-                                            {pMissing > 0 ? (
-                                              <span className="text-[9px] font-bold text-rose-600">
-                                                Faltam: -{pMissing.toLocaleString('pt-BR')} L ({pPercent}%)
-                                              </span>
-                                            ) : (
-                                              <span className="text-[9px] font-bold text-emerald-600">
-                                                ✓ 100% ({pDetail.batchesScheduledCount} {pDetail.batchesScheduledCount === 1 ? 'lote' : 'lotes'})
-                                              </span>
-                                            )}
-                                          </div>
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-
-                            <button
-                              onClick={() => handleApplySuggestion(sug)}
-                              className={`py-2 px-4 rounded-xl text-xs font-bold transition-all shadow-3xs hover:scale-[1.02] active:scale-[0.98] cursor-pointer shrink-0 md:self-center self-end ${
+                          return (
+                            <div
+                              key={sug.startDateTime}
+                              className={`p-4 border rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-4 transition-all hover:shadow-xs ${
                                 idx === 0
-                                  ? 'bg-indigo-600 hover:bg-indigo-700 text-white'
-                                  : 'bg-white border border-slate-350 hover:bg-slate-50 text-slate-700'
+                                  ? 'bg-indigo-50/20 border-indigo-200 shadow-2xs'
+                                  : 'bg-slate-50/50 border-slate-200'
                               }`}
                             >
-                              Aplicar e Agendar
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
+                              <div className="space-y-3 flex-1">
+                                <div className="flex items-center gap-2">
+                                  <span className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full ${
+                                    idx === 0
+                                      ? 'bg-indigo-600 text-white'
+                                      : 'bg-slate-200 text-slate-600'
+                                  }`}>
+                                    {idx === 0 ? '🏆 Opção Ideal' : `${idx + 1}ª Sugestão`}
+                                  </span>
 
-            {/* Footer */}
-            <div className="p-4 border-t border-slate-100 flex justify-end shrink-0 bg-slate-50">
-              <button
-                onClick={() => setShowAnalyseModal(false)}
-                className="px-4 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl transition-all cursor-pointer shadow-3xs"
-              >
-                Fechar
-              </button>
+                                  {sug.requiresBypass ? (
+                                    <span className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 flex items-center gap-0.5">
+                                      ⚠️ Horas Extras ({sug.errorsCount})
+                                    </span>
+                                  ) : (
+                                    <span className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                                      ✅ Turno Padrão
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-2 text-xs">
+                                  <div>
+                                    <span className="text-[9px] text-slate-400 font-bold block uppercase tracking-wider">Início</span>
+                                    <span className="font-bold text-slate-700">{formatFullDate(sug.startDateTime)}</span>
+                                  </div>
+                                  <div>
+                                    <span className="text-[9px] text-slate-400 font-bold block uppercase tracking-wider">Previsão Fim</span>
+                                    <span className="font-bold text-slate-700">{formatFullDate(sug.endDateTime)}</span>
+                                  </div>
+                                </div>
+
+                                <div className="space-y-1">
+                                  <div className="flex items-center justify-between text-[10px] font-bold text-slate-500">
+                                    <span>Volume Total Encaixado:</span>
+                                    <span className={isPerfect ? 'text-emerald-600 font-mono' : 'text-slate-700 font-mono'}>
+                                      {sug.volumeScheduled.toLocaleString('pt-BR')} L <span className="text-[9px] text-slate-400 font-normal">({percent}% da Meta de {analyseMetaVolume.toLocaleString('pt-BR')} L)</span>
+                                    </span>
+                                  </div>
+                                  <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden">
+                                    <div
+                                      className={`h-full transition-all duration-500 ${isPerfect ? 'bg-emerald-500' : 'bg-amber-500'}`}
+                                      style={{ width: `${percent}%` }}
+                                    ></div>
+                                  </div>
+                                  {missingVolume > 0 && (
+                                    <p className="text-[9px] font-semibold text-rose-500">
+                                      *Faltariam {missingVolume.toLocaleString('pt-BR')} L para atingir a meta total neste período.
+                                    </p>
+                                  )}
+                                </div>
+
+                                {sug.productDetails && sug.productDetails.length > 0 && (
+                                  <div className="mt-2.5 pt-2 border-t border-slate-200/80 space-y-1.5">
+                                    <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 font-mono block">
+                                      Detalhamento de Encaixe por Produto:
+                                    </span>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                      {sug.productDetails.map(pDetail => {
+                                        const pPercent = pDetail.targetVolume > 0 
+                                          ? Math.min(100, Math.round((pDetail.scheduledVolume / pDetail.targetVolume) * 100))
+                                          : 100;
+                                        const colorOb = COLOR_OPTIONS.find(o => o.value === pDetail.color) || COLOR_OPTIONS[0];
+                                        const pMissing = Math.max(0, pDetail.targetVolume - pDetail.scheduledVolume);
+
+                                        return (
+                                          <div key={pDetail.recipeId} className="flex items-center justify-between p-2 bg-white rounded-lg border border-slate-200/80 text-[11px] shadow-2xs">
+                                            <div className="flex items-center gap-1.5 truncate mr-2">
+                                              <span className={`w-2 h-2 rounded-full ${colorOb.bg} border ${colorOb.border} shrink-0`}></span>
+                                              <span className="font-bold text-slate-800 truncate">{pDetail.recipeName}</span>
+                                            </div>
+                                            <div className="text-right font-mono text-[10px] shrink-0">
+                                              <div className="font-bold text-slate-700">
+                                                {pDetail.scheduledVolume.toLocaleString('pt-BR')} L <span className="text-slate-400 font-normal">/ {pDetail.targetVolume.toLocaleString('pt-BR')} L</span>
+                                              </div>
+                                              {pMissing > 0 ? (
+                                                <span className="text-[9px] font-bold text-rose-600">
+                                                  Faltam: -{pMissing.toLocaleString('pt-BR')} L ({pPercent}%)
+                                                </span>
+                                              ) : (
+                                                <span className="text-[9px] font-bold text-emerald-600">
+                                                  ✓ 100% ({pDetail.batchesScheduledCount} {pDetail.batchesScheduledCount === 1 ? 'lote' : 'lotes'})
+                                                </span>
+                                              )}
+                                            </div>
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+
+                              <button
+                                onClick={() => handleApplySuggestion(sug)}
+                                className={`py-2 px-4 rounded-xl text-xs font-bold transition-all shadow-2xs hover:scale-[1.02] active:scale-[0.98] cursor-pointer shrink-0 md:self-center self-end ${
+                                  idx === 0
+                                    ? 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                                    : 'bg-white border border-slate-300 hover:bg-slate-50 text-slate-700'
+                                }`}
+                              >
+                                Aplicar e Agendar
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+
+              {/* Footer */}
+              <div className="p-4 border-t border-slate-100 flex justify-end shrink-0 bg-slate-50">
+                <button
+                  onClick={() => setShowAnalyseModal(false)}
+                  className="px-4 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl transition-all cursor-pointer shadow-2xs"
+                >
+                  Fechar
+                </button>
+              </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Pending Shift Bypass Interactive Confirmation Modal */}
-      {pendingShiftBypassModalData && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs animate-fade-in font-sans">
-          <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-lg w-full overflow-hidden flex flex-col max-h-[90vh]">
-            {/* Header */}
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-amber-500/10">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-amber-500/20 text-amber-600 flex items-center justify-center font-bold">
-                  <AlertTriangle className="w-5 h-5" />
+      {pendingShiftBypassModalData && typeof document !== 'undefined' && createPortal(
+        <div className={`bacterial-gantt-portal ${tintedGlass ? 'aptis-mode-dark' : 'aptis-mode-light'}`}>
+          <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs animate-fade-in font-sans">
+            <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-lg w-full overflow-hidden flex flex-col max-h-[90vh]">
+              {/* Header */}
+              <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-amber-500/10">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-2xl bg-amber-500/20 text-amber-600 flex items-center justify-center font-bold">
+                    <AlertTriangle className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-800">Conflito de Turnos Operacionais</h3>
+                    <p className="text-[11px] text-amber-700 font-semibold">Lotes gerados fora da jornada padrão de trabalho</p>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-800">Conflito de Turnos Operacionais</h3>
-                  <p className="text-[11px] text-amber-700 font-semibold">Lotes gerados fora da jornada padrão de trabalho</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setPendingShiftBypassModalData(null)}
-                className="text-slate-400 hover:text-slate-600 text-lg font-bold p-1 cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-
-            {/* Content Body */}
-            <div className="p-5 space-y-4 overflow-y-auto">
-              <div className="p-3 bg-amber-50 border border-amber-200/60 rounded-xl text-xs text-amber-900 leading-relaxed font-medium">
-                O otimizador identificou que <strong>{pendingShiftBypassModalData.outOfShiftBatches.length} lote(s)</strong> possuem etapas de inoculação ou envase em dias/horários fora dos turnos ativos da fábrica (ex: finais de semana ou horários não cadastrados).
+                <button
+                  onClick={() => setPendingShiftBypassModalData(null)}
+                  className="text-slate-400 hover:text-slate-600 text-lg font-bold p-1 cursor-pointer"
+                >
+                  ✕
+                </button>
               </div>
 
-              <div className="space-y-2">
-                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
-                  Lotes Sinalizados Fora do Turno:
-                </label>
-                <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                  {pendingShiftBypassModalData.outOfShiftBatches.map((b) => {
-                    const recipe = recipes.find(r => r.id === b.productId);
-                    const envaseStep = b.steps.find(s => s.scaleType === 'Envase');
-                    const err = pendingShiftBypassModalData.errors.find(e => e.lotNumber === b.lotNumber);
+              {/* Content Body */}
+              <div className="p-5 space-y-4 overflow-y-auto">
+                <div className="p-3 bg-amber-50 border border-amber-200/60 rounded-xl text-xs text-amber-900 leading-relaxed font-medium">
+                  O otimizador identificou que <strong>{pendingShiftBypassModalData.outOfShiftBatches.length} lote(s)</strong> possuem etapas de inoculação ou envase em dias/horários fora dos turnos ativos da fábrica (ex: finais de semana ou horários não cadastrados).
+                </div>
 
-                    return (
-                      <div key={b.id} className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1 text-xs">
-                        <div className="flex items-center justify-between font-mono font-bold text-slate-800">
-                          <span>{b.lotNumber} - {recipe?.name || 'Bio-Lote'}</span>
-                          <span className="text-[10px] bg-amber-100 text-amber-800 px-2 py-0.5 rounded font-sans font-bold">
-                            Fora de Turno
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-slate-600">
-                          <strong>Início Lote:</strong> {formatFullDate(b.startDateTime)}
-                        </div>
-                        {envaseStep && (
+                <div className="space-y-2">
+                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                    Lotes Sinalizados Fora do Turno:
+                  </label>
+                  <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                    {pendingShiftBypassModalData.outOfShiftBatches.map((b) => {
+                      const recipe = recipes.find(r => r.id === b.productId);
+                      const endStep = getConclusiveStep(b, recipe);
+                      const err = pendingShiftBypassModalData.errors.find(e => e.lotNumber === b.lotNumber);
+
+                      return (
+                        <div key={b.id} className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1 text-xs">
+                          <div className="flex items-center justify-between font-mono font-bold text-slate-800">
+                            <span>{b.lotNumber} - {recipe?.name || 'Bio-Lote'}</span>
+                            <span className="text-[10px] bg-amber-100 text-amber-800 px-2 py-0.5 rounded font-sans font-bold">
+                              Fora de Turno
+                            </span>
+                          </div>
                           <div className="text-[11px] text-slate-600">
-                            <strong>Previsão Envase:</strong> {formatFullDate(envaseStep.startDateTime)}
+                            <strong>Início Lote:</strong> {formatFullDate(b.startDateTime)}
                           </div>
-                        )}
-                        {err && (
-                          <div className="text-[10px] text-rose-600 font-semibold pt-1">
-                            ⚠️ {err.reason}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
+                          {endStep && (
+                            <div className="text-[11px] text-slate-600">
+                              <strong>Previsão Etapa Final ({endStep.scaleType}):</strong> {formatFullDate(endStep.startDateTime)}
+                            </div>
+                          )}
+                          {err && (
+                            <div className="text-[10px] text-rose-600 font-semibold pt-1">
+                              ⚠️ {err.reason}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
+
+                <p className="text-xs text-slate-600 font-semibold text-center pt-2">
+                  Deseja incluir estes lotes no gráfico de Gantt (Horas Extras / Turno Flexível)?
+                </p>
               </div>
 
-              <p className="text-xs text-slate-600 font-semibold text-center pt-2">
-                Deseja incluir estes lotes no gráfico de Gantt (Horas Extras / Turno Flexível)?
-              </p>
-            </div>
-
-            {/* Footer Buttons */}
-            <div className="p-4 border-t border-slate-100 bg-slate-50 flex items-center justify-end gap-2 shrink-0">
-              <button
-                onClick={() => setPendingShiftBypassModalData(null)}
-                className="px-4 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl transition-all cursor-pointer shadow-3xs"
-              >
-                Não, Descartar Fora de Turno
-              </button>
-              <button
-                onClick={async () => {
-                  const toConfirm = pendingShiftBypassModalData.outOfShiftBatches;
-                  setBatches(prev => [...prev, ...toConfirm]);
-                  if (databaseId) {
-                    try {
-                      const db = getTenantDb();
-                      for (const b of toConfirm) {
-                        await setDoc(doc(db, "batches", b.id), b);
-                      }
-                    } catch (err) {
-                      console.error("Erro ao salvar lotes no Firestore:", err);
+              {/* Footer Buttons */}
+              <div className="p-4 border-t border-slate-100 bg-slate-50 flex items-center justify-end gap-2 shrink-0">
+                <button
+                  onClick={() => setPendingShiftBypassModalData(null)}
+                  className="px-4 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl transition-all cursor-pointer shadow-2xs"
+                >
+                  Não, Descartar Fora de Turno
+                </button>
+                <button
+                  onClick={() => {
+                    const toConfirm = pendingShiftBypassModalData.outOfShiftBatches;
+                    const confirmedLots = new Set(toConfirm.map(b => b.lotNumber));
+                    setBatches(prev => [...prev, ...toConfirm]);
+                    setPlanningErrors(prev => prev.filter(e => !confirmedLots.has(e.lotNumber)));
+                    if (toConfirm.length > 0) {
+                      setFocusDateRequest({ dateIso: toConfirm[0].startDateTime, token: Date.now() });
                     }
-                  }
-                  setPendingShiftBypassModalData(null);
-                }}
-                className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl transition-all shadow-md cursor-pointer flex items-center gap-1.5"
-              >
-                <span>Sim, Programar Lotes no Gantt</span>
-              </button>
+                    setPendingShiftBypassModalData(null);
+                  }}
+                  className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl transition-all shadow-md cursor-pointer flex items-center gap-1.5"
+                >
+                  <span>Sim, Programar Lotes no Gantt</span>
+                </button>
+              </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

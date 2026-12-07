@@ -4,10 +4,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Preventative, getAssetsPool, normalizeAssetId, Asset } from '../types';
 import { formatFullDate } from '../utils/timeline';
-import { ShieldX, Trash2, CalendarCheck, HelpCircle } from 'lucide-react';
+import { ShieldX, Trash2 } from 'lucide-react';
 
 interface PreventativeFormProps {
   preventatives: Preventative[];
@@ -31,7 +31,13 @@ export default function PreventativeForm({ preventatives, onAddPreventative, onD
     return `${year}-${month}-${day}`;
   };
 
-  const [assetId, setAssetId] = useState(assetsList[0].id);
+  const [assetId, setAssetId] = useState(assetsList[0]?.id || '');
+
+  useEffect(() => {
+    if (assetsList.length > 0 && (!assetId || !assetsList.some(a => a.id === assetId))) {
+      setAssetId(assetsList[0].id);
+    }
+  }, [assetsList, assetId]);
   const [description, setDescription] = useState('CRONOGRAMA DE PREVENTIVA');
   const [startDate, setStartDate] = useState(() => getTodayDateStr(0));
   const [startTime, setStartTime] = useState('08:00');
@@ -55,6 +61,11 @@ export default function PreventativeForm({ preventatives, onAddPreventative, onD
 
     if (endISO.getTime() <= startISO.getTime()) {
       setErrorMsg('A Data/Hora de término deve ser posterior à Data/Hora de início.');
+      return;
+    }
+
+    if (!assetId) {
+      setErrorMsg('Cadastre pelo menos um ativo antes de registrar uma preventiva.');
       return;
     }
 

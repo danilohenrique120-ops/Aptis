@@ -5,9 +5,19 @@
  */
 
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { ProductRecipe, Batch, Preventative, ScheduledStep, getAssetsPool, normalizeAssetId, ScaleType, ShiftConfig, Asset } from '../types';
-import { calculateProductionTimeline, formatFullDate, areIntervalsOverlapping, tryScheduleBatchBackward, isDateTimeInWorkingHours, validateBatchShifts } from '../utils/timeline';
-import { Calendar, Play, Shuffle, CheckCircle, Clock, Info, AlertTriangle } from 'lucide-react';
+import {
+  calculateProductionTimeline,
+  formatFullDate,
+  tryScheduleBatchBackward,
+  isDateTimeInWorkingHours,
+  validateBatchShifts,
+  assignStepOpNumbers,
+  getCompatibleAssetsForScale,
+  getEffectiveSetupHours
+} from '../utils/timeline';
+import { Play, Shuffle, Clock, Info, AlertTriangle } from 'lucide-react';
 
 interface BatchFormProps {
   recipes: ProductRecipe[];
@@ -18,9 +28,20 @@ interface BatchFormProps {
   envaseLinesCount: number;
   setupTimes: Record<ScaleType, number>;
   customAssets?: Asset[];
+  tintedGlass?: boolean;
 }
 
-export default function BatchForm({ recipes, existingBatches, preventatives, shiftConfig, onAddBatch, envaseLinesCount, setupTimes, customAssets }: BatchFormProps) {
+export default function BatchForm({
+  recipes,
+  existingBatches,
+  preventatives,
+  shiftConfig,
+  onAddBatch,
+  envaseLinesCount,
+  setupTimes,
+  customAssets,
+  tintedGlass = true
+}: BatchFormProps) {
   const assetsList = customAssets && customAssets.length > 0 ? customAssets : getAssetsPool(envaseLinesCount);
   const [selectedProductId, setSelectedProductId] = useState('');
   const [lotNumber, setLotNumber] = useState('');
@@ -36,7 +57,8 @@ export default function BatchForm({ recipes, existingBatches, preventatives, shi
 
   // Helper to format scale names consistently across the app
   const getFormattedScaleName = (scaleType: string) => {
-    if (scaleType === '3000_5000L' || scaleType === '5000L') return 'Tanque 5.000L';
+    if (scaleType === '3000_5000L') return 'Tanques 3kL / 5kL';
+    if (scaleType === '5000L') return 'Tanque 5.000L';
     if (scaleType === '3000L') return 'Tanque 3.000L';
     if (scaleType === '100L') return 'Biorreator 100L';
     if (scaleType === '500L') return 'Biorreator 500L';
@@ -122,35 +144,45 @@ export default function BatchForm({ recipes, existingBatches, preventatives, shi
       handleRecalculatePreview();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedProductId, startDateStr, startTimeStr, transferInterval, selectedRecipe]);
+  }, [selectedProductId, startDateStr, startTimeStr, transferInterval, selectedRecipe, manualAllocations, existingBatches, preventatives, setupTimes, envaseLinesCount, customAssets]);
 
-  // Check if a specific step asset placement has a conflict with other schedules/preventatives
-  const checkStepConflict = (step: ScheduledStep, stepIdx: number) => {
+  // Check if a specific step asset placement has a conflict with other schedules/preventatives (including setup/CIP)
+  const checkStepConflict = (step: ScheduledStep) => {
     const assetId = normalizeAssetId(step.assetId, envaseLinesCount);
-    const s = step.startDateTime;
-    const e = step.endDateTime;
+    const s1 = new Date(step.startDateTime).getTime();
+    const e1 = new Date(step.endDateTime).getTime();
+    const setup1 = getEffectiveSetupHours(setupTimes, step.scaleType);
+    const e1Setup = e1 + setup1 * 60 * 60 * 1000;
 
     // Check with direct preventatives
     for (const prev of preventatives) {
       if (normalizeAssetId(prev.assetId, envaseLinesCount) === assetId) {
-        if (areIntervalsOverlapping(s, e, prev.startDateTime, prev.endDateTime)) {
+        const pStart = new Date(prev.startDateTime).getTime();
+        const pEnd = new Date(prev.endDateTime).getTime();
+        if (s1 < pEnd && pStart < e1Setup) {
           return {
             type: 'PREVENTATIVE' as const,
-            message: `CONFLITO: O ativo ${assetsList.find(a => a.id === assetId)?.name} está sob ${prev.description}.`
+            message: `CONFLITO: O ativo ${assetsList.find(a => a.id === assetId)?.name || assetId} está sob ${prev.description}.`
           };
         }
       }
     }
 
-    // Check with other existing batches
+    // Check with other existing batches (including post-batch setup/CIP)
     for (const batch of existingBatches) {
-      for (const otherStep of batch.steps) {
+      for (let otherIdx = 0; otherIdx < batch.steps.length; otherIdx++) {
+        if (batch.isContaminated && otherIdx === batch.contaminatedStepIndex) continue;
+        const otherStep = batch.steps[otherIdx];
         if (normalizeAssetId(otherStep.assetId, envaseLinesCount) === assetId) {
-          if (areIntervalsOverlapping(s, e, otherStep.startDateTime, otherStep.endDateTime)) {
+          const s2 = new Date(otherStep.startDateTime).getTime();
+          const e2 = new Date(otherStep.endDateTime).getTime();
+          const setup2 = getEffectiveSetupHours(setupTimes, otherStep.scaleType);
+          const e2Setup = e2 + setup2 * 60 * 60 * 1000;
+          if (s1 < e2Setup && s2 < e1Setup) {
             const prod = recipes.find(r => r.id === batch.productId)?.name || 'Outro';
             return {
               type: 'BATCH' as const,
-              message: `CONFLITO: O ativo ${assetsList.find(a => a.id === assetId)?.name} está reservado para o Lote: ${batch.lotNumber} (${prod}).`
+              message: `CONFLITO (incl. Setup/CIP): O ativo ${assetsList.find(a => a.id === assetId)?.name || assetId} está reservado para o Lote: ${batch.lotNumber} (${prod}).`
             };
           }
         }
@@ -227,20 +259,22 @@ export default function BatchForm({ recipes, existingBatches, preventatives, shi
       autoAdjAlert = `[Motor Sequenciador Backward] O início foi antecipado de ${originalDateFormatted} para ${adjustedDateFormatted} para alinhar as transferências seguintes com o turno de trabalho útil, prevenindo quebras do ciclo biológico bacteriano.`;
     }
 
-    // Make a new batch
+    // Make a new batch with full OP traceability per stage
+    const cleanLot = lotNumber.trim();
+    const stepsWithOps = assignStepOpNumbers(finalSteps, cleanLot);
+
     const newBatch: Batch = {
       id: 'batch-' + Date.now(),
-      lotNumber: lotNumber.trim(),
+      lotNumber: cleanLot,
       productId: selectedRecipe.id,
       startDateTime: finalStartISO,
       transferIntervalHours: transferInterval,
-      steps: finalSteps
+      steps: stepsWithOps
     };
 
-    // Check if any step in finalSteps falls out of working shift hours
-    const hasOutOfShiftSteps = finalSteps.some(
-      s => !isDateTimeInWorkingHours(s.startDateTime, shiftConfig) || !isDateTimeInWorkingHours(s.endDateTime, shiftConfig)
-    );
+    // Validate operational shift boundaries (Inoculation start & Envase start/end; bioreactors run 24/7)
+    const shiftCheck = validateBatchShifts(stepsWithOps, shiftConfig);
+    const hasOutOfShiftSteps = !shiftCheck.isValid;
 
     if (hasOutOfShiftSteps && !allowOvertime) {
       // Prompt Shift Bypass Authorization Modal
@@ -311,7 +345,7 @@ export default function BatchForm({ recipes, existingBatches, preventatives, shi
                 <button
                   type="button"
                   onClick={handleGenerateLot}
-                  className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg border border-slate-250 transition-colors cursor-pointer flex items-center gap-1"
+                  className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg border border-slate-200 transition-colors cursor-pointer flex items-center gap-1"
                 >
                   <Shuffle size={12} /> Gerar O.P.
                 </button>
@@ -354,7 +388,7 @@ export default function BatchForm({ recipes, existingBatches, preventatives, shi
             </div>
 
             {/* Toggle Hours Overtime */}
-            <div className="p-3 bg-slate-50 border border-slate-150 rounded-lg space-y-1.5">
+            <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-1.5">
               <label className="flex items-center gap-2 cursor-pointer select-none" id="label-allow-overtime-checkbox">
                 <input
                   id="allow-overtime-checkbox"
@@ -416,8 +450,10 @@ export default function BatchForm({ recipes, existingBatches, preventatives, shi
 
               <div className="space-y-3" id="preview-steps-timeline">
                 {previewSteps.map((step, idx) => {
-                  const compatibleAssets = assetsList.filter(a => a.scaleType === step.scaleType);
-                  const conflict = checkStepConflict(step, idx);
+                  const compatibleAssets = getCompatibleAssetsForScale(assetsList, step.scaleType);
+                  const conflict = checkStepConflict(step);
+                  const requiresStartShift = idx === 0 || step.scaleType === 'Envase';
+                  const requiresEndShift = step.scaleType === 'Envase';
 
                   return (
                     <div
@@ -441,7 +477,7 @@ export default function BatchForm({ recipes, existingBatches, preventatives, shi
                           </span>
                         </div>
 
-                        {/* Manuel selector of asset */}
+                        {/* Manual selector of asset */}
                         <div className="flex items-center gap-1">
                           <span className="text-[10px] font-semibold text-slate-500 uppercase mr-1">Ativo:</span>
                           <select
@@ -449,11 +485,6 @@ export default function BatchForm({ recipes, existingBatches, preventatives, shi
                             onChange={(e) => {
                               const assetId = e.target.value;
                               setManualAllocations(prev => ({ ...prev, [idx]: assetId }));
-                              
-                              // Trigger recalculation on state
-                              const updated = [...previewSteps];
-                              updated[idx].assetId = assetId;
-                              setPreviewSteps(updated);
                             }}
                             className="bg-white border border-slate-300 rounded px-1.5 py-1 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-1 focus:ring-slate-800 shrink-0 cursor-pointer"
                           >
@@ -471,7 +502,9 @@ export default function BatchForm({ recipes, existingBatches, preventatives, shi
                         <div>
                           <div className="flex justify-between items-center mb-1">
                             <span className="text-slate-400 font-sans font-medium uppercase tracking-wider text-[9px]">Entrada / Inoculação</span>
-                            {isDateTimeInWorkingHours(step.startDateTime, shiftConfig) ? (
+                            {!requiresStartShift ? (
+                              <span className="text-[8px] bg-cyan-50 text-cyan-700 font-sans font-bold px-1.5 py-0.5 rounded border border-cyan-200">CONTÍNUO 24/7</span>
+                            ) : isDateTimeInWorkingHours(step.startDateTime, shiftConfig) ? (
                               <span className="text-[8px] bg-emerald-100 text-emerald-800 font-sans font-bold px-1.5 py-0.5 rounded border border-emerald-200">TURNO OK</span>
                             ) : (
                               <span className="text-[8px] bg-rose-100 text-rose-800 font-sans font-bold px-1.5 py-0.5 rounded border border-rose-200">⚠️ FORA DO TURNO</span>
@@ -482,7 +515,9 @@ export default function BatchForm({ recipes, existingBatches, preventatives, shi
                         <div>
                           <div className="flex justify-between items-center mb-1">
                             <span className="text-slate-400 font-sans font-medium uppercase tracking-wider text-[9px]">Saída / Transferência</span>
-                            {isDateTimeInWorkingHours(step.endDateTime, shiftConfig) ? (
+                            {!requiresEndShift ? (
+                              <span className="text-[8px] bg-cyan-50 text-cyan-700 font-sans font-bold px-1.5 py-0.5 rounded border border-cyan-200">CONTÍNUO 24/7</span>
+                            ) : isDateTimeInWorkingHours(step.endDateTime, shiftConfig) ? (
                               <span className="text-[8px] bg-emerald-100 text-emerald-800 font-sans font-bold px-1.5 py-0.5 rounded border border-emerald-200">TURNO OK</span>
                             ) : (
                               <span className="text-[8px] bg-rose-100 text-rose-800 font-sans font-bold px-1.5 py-0.5 rounded border border-rose-200">⚠️ FORA DO TURNO</span>
@@ -513,58 +548,61 @@ export default function BatchForm({ recipes, existingBatches, preventatives, shi
       </div>
 
       {/* MODAL DE CONFIRMAÇÃO DE BLOQUEIO / DESVIO DE TURNO */}
-      {pendingShiftBypassBatch && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fadeIn">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl p-6 w-full max-w-md space-y-4">
-            <div className="flex items-center gap-2 text-amber-600 border-b border-slate-100 pb-3">
-              <AlertTriangle size={20} />
-              <h3 className="font-extrabold text-slate-800 text-sm">Operação Fora do Turno Operacional</h3>
-            </div>
+      {pendingShiftBypassBatch && typeof document !== 'undefined' && createPortal(
+        <div className={`bacterial-gantt-portal ${tintedGlass ? 'aptis-mode-dark' : 'aptis-mode-light'}`}>
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-[9999] animate-fadeIn font-sans">
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl p-6 w-full max-w-md space-y-4">
+              <div className="flex items-center gap-2 text-amber-600 border-b border-slate-100 pb-3">
+                <AlertTriangle size={20} />
+                <h3 className="font-extrabold text-slate-800 text-sm">Operação Fora do Turno Operacional</h3>
+              </div>
 
-            <div className="space-y-2 text-xs text-slate-600 leading-relaxed">
-              <p className="font-semibold text-slate-800">
-                Atenção: O lote <span className="font-mono font-bold text-indigo-600">{pendingShiftBypassBatch.lotNumber}</span> contém operações que ocorrem fora das horas/dias dos turnos cadastrados.
-              </p>
-              <div className="bg-amber-50 p-3 rounded-xl border border-amber-200/80 text-[11px] text-amber-900 space-y-1.5">
-                <p className="font-bold">Como deseja proceder com a alocação?</p>
-                <ul className="list-disc list-inside text-[10px] space-y-1 text-amber-800">
-                  <li><strong>Autorizar Horas Extras:</strong> Aloca o lote na data selecionada assumindo operação extraordinária.</li>
-                  <li><strong>Cancelar:</strong> Aborta o agendamento para você ajustar a data/horário ou marcar o checkbox "Autorizar Horas Extras".</li>
-                </ul>
+              <div className="space-y-2 text-xs text-slate-600 leading-relaxed">
+                <p className="font-semibold text-slate-800">
+                  Atenção: O lote <span className="font-mono font-bold text-indigo-600">{pendingShiftBypassBatch.lotNumber}</span> possui inoculação ou envase fora das horas/dias dos turnos cadastrados.
+                </p>
+                <div className="bg-amber-50 p-3 rounded-xl border border-amber-200/80 text-[11px] text-amber-900 space-y-1.5">
+                  <p className="font-bold">Como deseja proceder com a alocação?</p>
+                  <ul className="list-disc list-inside text-[10px] space-y-1 text-amber-800">
+                    <li><strong>Autorizar Horas Extras:</strong> Aloca o lote na data selecionada assumindo operação extraordinária.</li>
+                    <li><strong>Cancelar:</strong> Aborta o agendamento para você ajustar a data/horário ou marcar o checkbox &quot;Autorizar Horas Extras&quot;.</li>
+                  </ul>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingShiftBypassBatch(null)}
+                  className="px-3.5 py-2 border border-slate-200 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const b = pendingShiftBypassBatch;
+                    const alertMsg = (b as any).autoAdjAlert;
+                    setPendingShiftBypassBatch(null);
+                    onAddBatch(b);
+                    setSuccessMsg(
+                      `Lote ${b.lotNumber} programado com autorização de horas extras! ` + 
+                      (alertMsg ? `\n\n⚡ ${alertMsg}` : '')
+                    );
+                    setLotNumber('');
+                    setManualAllocations({});
+                    setAllowOvertime(false);
+                    setStartDateStr(getTodayDateStr());
+                  }}
+                  className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black rounded-lg text-xs transition-colors cursor-pointer shadow-xs"
+                >
+                  ⚡ Autorizar Horas Extras e Agendar
+                </button>
               </div>
             </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setPendingShiftBypassBatch(null)}
-                className="px-3.5 py-2 border border-slate-200 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const b = pendingShiftBypassBatch;
-                  const alertMsg = (b as any).autoAdjAlert;
-                  setPendingShiftBypassBatch(null);
-                  onAddBatch(b);
-                  setSuccessMsg(
-                    `Lote ${b.lotNumber} programado com autorização de horas extras! ` + 
-                    (alertMsg ? `\n\n⚡ ${alertMsg}` : '')
-                  );
-                  setLotNumber('');
-                  setManualAllocations({});
-                  setAllowOvertime(false);
-                  setStartDateStr(getTodayDateStr());
-                }}
-                className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black rounded-lg text-xs transition-colors cursor-pointer shadow-xs"
-              >
-                ⚡ Autorizar Horas Extras e Agendar
-              </button>
-            </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

@@ -5,15 +5,18 @@
  */
 
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ProductRecipe, StepDefinition, ScaleType, COLOR_OPTIONS, Asset } from '../types';
-import { Plus, Trash2, ArrowUp, ArrowDown, Edit3, Check, RotateCcw } from 'lucide-react';
-import { getSafeStorage, setSafeStorage } from '../utils/storage';
+import { Plus, Trash2, ArrowUp, ArrowDown, Edit3, Check } from 'lucide-react';
 
 interface ProductFormProps {
   recipes: ProductRecipe[];
   onSaveRecipe: (recipe: ProductRecipe) => void;
   onDeleteRecipe: (id: string) => void;
   customAssets?: Asset[];
+  customScales?: string[];
+  onUpdateCustomScales?: (scales: string[]) => void;
+  tintedGlass?: boolean;
 }
 
 const DEFAULT_SCALE_OPTIONS: { value: string; label: string }[] = [
@@ -27,17 +30,17 @@ const DEFAULT_SCALE_OPTIONS: { value: string; label: string }[] = [
   { value: 'Envase', label: 'Linha de Envase' }
 ];
 
-export default function ProductForm({ recipes, onSaveRecipe, onDeleteRecipe, customAssets }: ProductFormProps) {
-  const [customScales, setCustomScales] = useState<string[]>(() => {
-    const saved = getSafeStorage('pcp_custom_scales_list');
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      } catch (e) {}
-    }
-    return [];
-  });
+export default function ProductForm({
+  recipes,
+  onSaveRecipe,
+  onDeleteRecipe,
+  customAssets,
+  customScales = [],
+  onUpdateCustomScales,
+  tintedGlass = true
+}: ProductFormProps) {
+  const [localCustomScales, setLocalCustomScales] = useState<string[]>([]);
+  const effectiveCustomScales = onUpdateCustomScales ? customScales : localCustomScales;
 
   const [showAddCustomScaleModal, setShowAddCustomScaleModal] = useState<boolean>(false);
   const [activeStepIndexForNewScale, setActiveStepIndexForNewScale] = useState<number | null>(null);
@@ -65,10 +68,13 @@ export default function ProductForm({ recipes, onSaveRecipe, onDeleteRecipe, cus
     const nameClean = newScaleInputName.trim();
     if (!nameClean) return;
 
-    if (!customScales.includes(nameClean)) {
-      const updated = [...customScales, nameClean];
-      setCustomScales(updated);
-      setSafeStorage('pcp_custom_scales_list', JSON.stringify(updated));
+    if (!effectiveCustomScales.includes(nameClean)) {
+      const updated = [...effectiveCustomScales, nameClean];
+      if (onUpdateCustomScales) {
+        onUpdateCustomScales(updated);
+      } else {
+        setLocalCustomScales(updated);
+      }
     }
 
     if (activeStepIndexForNewScale !== null) {
@@ -95,7 +101,7 @@ export default function ProductForm({ recipes, onSaveRecipe, onDeleteRecipe, cus
       { id: 'step-' + Date.now() + '-2', scaleType: 'Balão', durationHours: 24 },
       { id: 'step-' + Date.now() + '-3', scaleType: '100L', durationHours: 48 },
       { id: 'step-' + Date.now() + '-4', scaleType: '500L', durationHours: 48 },
-      { id: 'step-' + Date.now() + '-5', scaleType: '5000L', durationHours: 72 },
+      { id: 'step-' + Date.now() + '-5', scaleType: '3000_5000L', durationHours: 72 },
       { id: 'step-' + Date.now() + '-6', scaleType: 'Envase', durationHours: 12 },
     ]);
     setFermentationTimeHours(72);
@@ -131,7 +137,17 @@ export default function ProductForm({ recipes, onSaveRecipe, onDeleteRecipe, cus
   };
 
   const handleRemoveStep = (idx: number) => {
-    setSteps(steps.filter((_, i) => i !== idx));
+    const nextSteps = steps.filter((_, i) => i !== idx);
+    setSteps(nextSteps);
+    if (finalStepIndex !== null) {
+      if (nextSteps.length === 0) {
+        setFinalStepIndex(null);
+      } else if (idx < finalStepIndex) {
+        setFinalStepIndex(finalStepIndex - 1);
+      } else if (idx === finalStepIndex) {
+        setFinalStepIndex(Math.min(finalStepIndex, nextSteps.length - 1));
+      }
+    }
   };
 
   const handleStepChange = (idx: number, fields: Partial<StepDefinition>) => {
@@ -150,6 +166,12 @@ export default function ProductForm({ recipes, onSaveRecipe, onDeleteRecipe, cus
     updated[idx] = updated[targetIdx];
     updated[targetIdx] = temp;
     setSteps(updated);
+
+    if (finalStepIndex === idx) {
+      setFinalStepIndex(targetIdx);
+    } else if (finalStepIndex === targetIdx) {
+      setFinalStepIndex(idx);
+    }
   };
 
   const handleSave = (e: React.FormEvent) => {
@@ -281,7 +303,7 @@ export default function ProductForm({ recipes, onSaveRecipe, onDeleteRecipe, cus
             </div>
 
             {/* Volume de Rendimento Dinamico Acabado por Lote */}
-            <div className="p-4 bg-slate-50/80 rounded-xl border border-slate-200 space-y-3 shadow-3xs">
+            <div className="p-4 bg-slate-50/80 rounded-xl border border-slate-200 space-y-3 shadow-2xs">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-200/80 pb-2 gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs font-extrabold uppercase text-slate-800 tracking-wider flex items-center gap-1.5">
@@ -290,9 +312,9 @@ export default function ProductForm({ recipes, onSaveRecipe, onDeleteRecipe, cus
                   {(() => {
                     const activeFinalIdx = finalStepIndex ?? (steps.length > 0 ? steps.length - 1 : 0);
                     const finalStepName = steps[activeFinalIdx]?.scaleType || 'Envase';
-                    const displayStepName = finalStepName === '3000_5000L' ? 'Tanque 5.000L' : finalStepName === 'Envase' ? 'Linha de Envase' : finalStepName === '3000L' ? 'Tanque 3.000L' : finalStepName === '5000L' ? 'Tanque 5.000L' : finalStepName;
+                    const displayStepName = finalStepName === '3000_5000L' ? 'Tanques 3kL / 5kL' : finalStepName === 'Envase' ? 'Linha de Envase' : finalStepName === '3000L' ? 'Tanque 3.000L' : finalStepName === '5000L' ? 'Tanque 5.000L' : finalStepName;
                     return (
-                      <span className="text-[10px] font-black text-emerald-800 bg-emerald-100/90 px-2.5 py-0.5 rounded-md border border-emerald-300 flex items-center gap-1 shadow-3xs">
+                      <span className="text-[10px] font-black text-emerald-800 bg-emerald-100/90 px-2.5 py-0.5 rounded-md border border-emerald-300 flex items-center gap-1 shadow-2xs">
                         🏁 Etapa Final: {displayStepName}
                       </span>
                     );
@@ -303,22 +325,45 @@ export default function ProductForm({ recipes, onSaveRecipe, onDeleteRecipe, cus
                 </span>
               </div>
 
-              <div className="pt-1 space-y-1.5">
-                <label className="text-[11px] font-extrabold text-slate-700 uppercase tracking-tight block">
-                  Volume de Rendimento Acabado por Lote (Litros)
-                </label>
-                <div className="flex items-center gap-2 max-w-md">
-                  <input
-                    type="number"
-                    min="1"
-                    value={yieldPerBatch}
-                    onChange={(e) => setYieldPerBatch(Math.max(1, parseInt(e.target.value) || 1))}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-mono font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-3xs"
-                    required
-                  />
-                  <span className="text-xs font-black text-slate-500 font-mono">Litros / Lote</span>
+              <div className="pt-1 grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-extrabold text-slate-700 uppercase tracking-tight block">
+                    Rendimento Padrão / Tanque 5.000L (Litros)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min="1"
+                      value={yieldPerBatch}
+                      onChange={(e) => {
+                        const val = Math.max(1, parseInt(e.target.value) || 1);
+                        setYieldPerBatch(val);
+                      }}
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-mono font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-2xs"
+                      required
+                    />
+                    <span className="text-xs font-black text-slate-500 font-mono shrink-0">L / Lote</span>
+                  </div>
+                  <span className="text-[10px] text-slate-400 block">Volume acabado quando fermentado em reator de 5.000L.</span>
                 </div>
-                <span className="text-[10px] text-slate-400 block">Ex: 48.000 Litros de produto acabado produzidos por lote concluído nesta receita.</span>
+
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-extrabold text-slate-700 uppercase tracking-tight block">
+                    Rendimento em Tanque 3.000L (Opcional)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min="0"
+                      value={yield3kL ?? ''}
+                      onChange={(e) => setYield3kL(e.target.value ? Math.max(0, parseInt(e.target.value) || 0) : undefined)}
+                      placeholder={String(Math.round(yieldPerBatch * 0.6))}
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm font-mono font-extrabold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-2xs"
+                    />
+                    <span className="text-xs font-black text-slate-500 font-mono shrink-0">L / Lote</span>
+                  </div>
+                  <span className="text-[10px] text-slate-400 block">Se vazio, calcula proporcionalmente (60% do 5kL).</span>
+                </div>
               </div>
             </div>
 
@@ -334,7 +379,7 @@ export default function ProductForm({ recipes, onSaveRecipe, onDeleteRecipe, cus
                   return (
                     <div
                       key={step.id}
-                      className="flex flex-col md:flex-row md:items-center gap-3 p-3 bg-slate-50 rounded-xl border border-slate-150 relative transition-all"
+                      className="flex flex-col md:flex-row md:items-center gap-3 p-3 bg-slate-50 rounded-xl border border-slate-200 relative transition-all"
                     >
                       {/* Badge representativo da ordem */}
                       <div className="flex items-center gap-2">
@@ -348,7 +393,7 @@ export default function ProductForm({ recipes, onSaveRecipe, onDeleteRecipe, cus
                       <div className="flex-1 min-w-[140px] space-y-1">
                         <label className="text-[10px] uppercase font-bold text-slate-400 block md:hidden">Escala/Etapa</label>
                         <select
-                          value={step.scaleType === '3000_5000L' ? '5000L' : step.scaleType}
+                          value={step.scaleType}
                           onChange={(e) => {
                             const val = e.target.value;
                             if (val === '__ADD_NEW_CUSTOM_SCALE__') {
@@ -371,7 +416,7 @@ export default function ProductForm({ recipes, onSaveRecipe, onDeleteRecipe, cus
                           
                           {(() => {
                             const allCustom = Array.from(new Set([
-                              ...customScales,
+                              ...effectiveCustomScales,
                               ...(customAssets ? customAssets.map(a => a.scaleType) : [])
                             ])).filter(cs => !['Erlenmeyer', 'Balão', '100L', '500L', '3000L', '5000L', '3000_5000L', 'Envase'].includes(cs));
 
@@ -411,7 +456,7 @@ export default function ProductForm({ recipes, onSaveRecipe, onDeleteRecipe, cus
                       </div>
 
                       {/* Reordenação e Ações */}
-                      <div className="flex items-center justify-end gap-2 ml-auto pt-2 md:pt-0 border-t md:border-t-0 border-slate-150 shrink-0">
+                      <div className="flex items-center justify-end gap-2 ml-auto pt-2 md:pt-0 border-t md:border-t-0 border-slate-200 shrink-0">
                         {/* Seletor da Etapa Conclusiva / Final */}
                         {(() => {
                           const isFinalStep = finalStepIndex === index || (finalStepIndex === null && index === steps.length - 1);
@@ -422,7 +467,7 @@ export default function ProductForm({ recipes, onSaveRecipe, onDeleteRecipe, cus
                               className={`px-2.5 py-1.5 rounded-lg text-[10px] font-extrabold transition-all cursor-pointer flex items-center gap-1 border shrink-0 ${
                                 isFinalStep
                                   ? 'bg-emerald-600 border-emerald-600 text-white shadow-2xs'
-                                  : 'bg-white border-slate-250 text-slate-500 hover:bg-slate-100 hover:text-slate-800'
+                                  : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-100 hover:text-slate-800'
                               }`}
                               title="Marcar esta etapa como a etapa final que conclui o lote e computa o volume total produzido"
                             >
@@ -512,12 +557,12 @@ export default function ProductForm({ recipes, onSaveRecipe, onDeleteRecipe, cus
                     <div>
                       <h4 className="font-extrabold text-slate-800 group-hover:text-slate-950 transition-colors text-base">{recipe.name}</h4>
                       <div className="mt-1">
-                        <span className="inline-block text-[10px] font-black text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-md shadow-3xs">
+                        <span className="inline-block text-[10px] font-black text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-md shadow-2xs">
                           Rendimento: {recipe.yieldPerBatch?.toLocaleString('pt-BR') || '3.000'} Litros/Lote
                         </span>
                       </div>
                     </div>
-                    <span className="px-2.5 py-1 rounded-lg text-xs font-mono font-extrabold bg-slate-100 text-slate-700 border border-slate-200 shadow-3xs">
+                    <span className="px-2.5 py-1 rounded-lg text-xs font-mono font-extrabold bg-slate-100 text-slate-700 border border-slate-200 shadow-2xs">
                       {totalHours}h Totais
                     </span>
                   </div>
@@ -532,7 +577,7 @@ export default function ProductForm({ recipes, onSaveRecipe, onDeleteRecipe, cus
                               {i + 1}
                             </span>
                             <span className="font-medium text-slate-700">
-                              {st.scaleType === '3000_5000L' ? 'Tanque 5.000L' : st.scaleType === 'Envase' ? 'Linha de Envase' : st.scaleType === '3000L' ? 'Tanque 3.000L' : st.scaleType === '5000L' ? 'Tanque 5.000L' : st.scaleType}
+                              {st.scaleType === '3000_5000L' ? 'Tanques 3kL / 5kL' : st.scaleType === 'Envase' ? 'Linha de Envase' : st.scaleType === '3000L' ? 'Tanque 3.000L' : st.scaleType === '5000L' ? 'Tanque 5.000L' : st.scaleType}
                             </span>
                           </div>
                           <span className="font-mono text-slate-500 font-medium">{st.durationHours}h</span>
@@ -544,7 +589,7 @@ export default function ProductForm({ recipes, onSaveRecipe, onDeleteRecipe, cus
                   <div className="mt-6 pt-4 border-t border-slate-100 flex justify-end gap-2 text-xs">
                     <button
                       onClick={() => handleStartEdit(recipe)}
-                      className="flex items-center gap-1.5 px-3 py-1.5 border border-slate-250 text-slate-600 bg-white hover:bg-slate-50 rounded-md font-medium transition-colors cursor-pointer"
+                      className="flex items-center gap-1.5 px-3 py-1.5 border border-slate-200 text-slate-600 bg-white hover:bg-slate-50 rounded-md font-medium transition-colors cursor-pointer"
                     >
                       <Edit3 size={12} /> Editar
                     </button>
@@ -565,55 +610,58 @@ export default function ProductForm({ recipes, onSaveRecipe, onDeleteRecipe, cus
       )}
 
       {/* MODAL DE CADASTRO DE ESCALA PERSONALIZADA (+ OUTROS) */}
-      {showAddCustomScaleModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-fadeIn">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl p-6 w-full max-w-md space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="font-extrabold text-slate-800 text-sm">Adicionar Nova Escala / Equipamento</h3>
-              <button
-                type="button"
-                onClick={() => setShowAddCustomScaleModal(false)}
-                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg text-xs font-bold"
-              >
-                ✕
-              </button>
-            </div>
-
-            <form onSubmit={handleConfirmAddCustomScale} className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Nome da Nova Escala ou Equipamento</label>
-                <input
-                  type="text"
-                  value={newScaleInputName}
-                  onChange={(e) => setNewScaleInputName(e.target.value)}
-                  placeholder="Ex: Centrífuga, 10.000L, Sacaria, Filtro Tangencial"
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  autoFocus
-                  required
-                />
-                <p className="text-[10px] text-slate-400 leading-relaxed">
-                  Este novo item será salvo e entrará automaticamente na lista suspensa para todas as receitas deste cliente.
-                </p>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
+      {showAddCustomScaleModal && typeof document !== 'undefined' && createPortal(
+        <div className={`bacterial-gantt-portal ${tintedGlass ? 'aptis-mode-dark' : 'aptis-mode-light'}`}>
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-[9999] animate-fadeIn font-sans">
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl p-6 w-full max-w-md space-y-4">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 className="font-extrabold text-slate-800 text-sm">Adicionar Nova Escala / Equipamento</h3>
                 <button
                   type="button"
                   onClick={() => setShowAddCustomScaleModal(false)}
-                  className="px-3 py-1.5 border border-slate-200 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                  className="text-slate-400 hover:text-slate-600 p-1 rounded-lg text-xs font-bold cursor-pointer"
                 >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer shadow-xs"
-                >
-                  Adicionar à Lista
+                  ✕
                 </button>
               </div>
-            </form>
+
+              <form onSubmit={handleConfirmAddCustomScale} className="space-y-4">
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Nome da Nova Escala ou Equipamento</label>
+                  <input
+                    type="text"
+                    value={newScaleInputName}
+                    onChange={(e) => setNewScaleInputName(e.target.value)}
+                    placeholder="Ex: Centrífuga, 10.000L, Sacaria, Filtro Tangencial"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    autoFocus
+                    required
+                  />
+                  <p className="text-[10px] text-slate-400 leading-relaxed">
+                    Este novo item será salvo de forma isolada e entrará automaticamente na lista suspensa para todas as receitas deste cliente.
+                  </p>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowAddCustomScaleModal(false)}
+                    className="px-3 py-1.5 border border-slate-200 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer shadow-xs"
+                  >
+                    Adicionar à Lista
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
