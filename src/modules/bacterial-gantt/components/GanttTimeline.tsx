@@ -861,6 +861,12 @@ function GanttTimeline({
     return list;
   }, [batches, preventatives, setupTimes, envaseLinesCount, fullAssetsList]);
 
+  const [dismissedCollisionKey, setDismissedCollisionKey] = useState<string>('');
+  const collisionSignature = React.useMemo(
+    () => conflictingStepsList.map(c => `${c.batch.id}-${c.index}-${c.step.assetId}-${c.step.startDateTime}`).join('|'),
+    [conflictingStepsList]
+  );
+
   // Dynamic suggestions for deviation reasons
   const delaySuggestions = Array.from(new Set([
     'Mecânico',
@@ -2292,7 +2298,7 @@ function GanttTimeline({
       )}
 
       {/* FLOATING ACTION ALARMS FOR DELAY COLLISIONS */}
-      {conflictingStepsList.length > 0 && typeof document !== 'undefined' && createPortal(
+      {conflictingStepsList.length > 0 && dismissedCollisionKey !== collisionSignature && typeof document !== 'undefined' && createPortal(
         <div 
           className="fixed bottom-6 right-6 z-[9990] max-w-sm bg-rose-50 border-2 border-rose-500 rounded-2xl p-4 shadow-2xl font-sans" 
           id="collision-floating-alert"
@@ -2301,8 +2307,19 @@ function GanttTimeline({
             <div className="bg-rose-500 text-white rounded-lg p-1.5 shrink-0">
               <AlertTriangle size={18} />
             </div>
-            <div className="space-y-1.5 flex-1">
-              <h4 className="font-extrabold text-xs text-rose-800 uppercase tracking-wider">Colisão de Agendamento por Atraso</h4>
+            <div className="space-y-1.5 flex-1 min-w-0">
+              <div className="flex items-start justify-between gap-2">
+                <h4 className="font-extrabold text-xs text-rose-800 uppercase tracking-wider">Colisão de Agendamento por Atraso</h4>
+                <button
+                  type="button"
+                  onClick={() => setDismissedCollisionKey(collisionSignature)}
+                  className="text-rose-500 hover:text-rose-800 hover:bg-rose-200/70 p-1 rounded-lg transition-colors cursor-pointer shrink-0 -mt-1 -mr-1"
+                  title="Fechar aviso"
+                  aria-label="Fechar aviso de colisão"
+                >
+                  <X size={15} />
+                </button>
+              </div>
               <p className="text-[10px] text-rose-600 leading-normal font-semibold">
                 O realinhamento/delay de lotes gerou sobreposição com outros lotes ou manutenções:
               </p>
