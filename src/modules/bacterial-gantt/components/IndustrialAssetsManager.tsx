@@ -7,6 +7,7 @@
 import React, { useState } from 'react';
 import { Asset, ScaleType, FactoryScaleCounts } from '../types';
 import { Edit3, Plus, Trash2, RotateCcw, Check, Sliders, ShieldCheck, ChevronUp, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { useSequenciadorFeedback } from './PremiumFeedback';
 
 interface IndustrialAssetsManagerProps {
   assets: Asset[];
@@ -46,6 +47,7 @@ function IndustrialAssetsManager({
   onUpdateCustomScaleLabels,
   onDeleteScaleAssets
 }: IndustrialAssetsManagerProps) {
+  const { notify, confirmAction } = useSequenciadorFeedback();
   const [activeScaleTab, setActiveScaleTab] = useState<ScaleType>('3000_5000L');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
@@ -101,12 +103,18 @@ function IndustrialAssetsManager({
     setShowAddForm(true);
   };
 
-  const handleDeleteCustomScaleTab = (scale: ScaleType) => {
+  const handleDeleteCustomScaleTab = async (scale: ScaleType) => {
     const assetsInScale = assets.filter(a => a.scaleType === scale).length;
     const msg = assetsInScale > 0
       ? `Deseja excluir a escala "${customScaleLabels[scale] || scale}" e remover seus ${assetsInScale} equipamento(s)?`
       : `Deseja excluir a escala "${customScaleLabels[scale] || scale}"?`;
-    if (confirm(msg)) {
+    const confirmed = await confirmAction({
+      title: 'Excluir Escala Customizada',
+      description: msg,
+      confirmLabel: 'Excluir Escala',
+      variant: 'danger'
+    });
+    if (confirmed) {
       updateCustomScales(cleanCustomScales.filter(s => s !== scale));
 
       const copyLabels = { ...customScaleLabels };
@@ -118,6 +126,7 @@ function IndustrialAssetsManager({
       }
 
       setActiveScaleTab('3000_5000L');
+      notify('Escala customizada removida.', 'info');
     }
   };
 
@@ -203,9 +212,16 @@ function IndustrialAssetsManager({
 
           <button
             type="button"
-            onClick={() => {
-              if (confirm('Deseja restaurar a nomenclatura e quantitativo padrão de equipamentos da fábrica?')) {
+            onClick={async () => {
+              const confirmed = await confirmAction({
+                title: 'Restaurar Ativos Padrão',
+                description: 'Deseja restaurar a nomenclatura e o quantitativo padrão de equipamentos da fábrica?',
+                confirmLabel: 'Restaurar Padrão',
+                variant: 'warning'
+              });
+              if (confirmed) {
                 onResetAssets();
+                notify('Ativos da planta restaurados ao padrão.', 'success');
               }
             }}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-600 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer shadow-2xs"
@@ -556,9 +572,16 @@ function IndustrialAssetsManager({
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
-                            if (confirm(`Deseja excluir o equipamento "${asset.name}"?`)) {
+                          onClick={async () => {
+                            const confirmed = await confirmAction({
+                              title: 'Excluir Equipamento',
+                              description: `Deseja remover o equipamento "${asset.name}" do mapeamento da fábrica?`,
+                              confirmLabel: 'Excluir Equipamento',
+                              variant: 'danger'
+                            });
+                            if (confirmed) {
                               onDeleteAsset(asset.id);
+                              notify(`Equipamento "${asset.name}" removido.`, 'info');
                             }
                           }}
                           className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"

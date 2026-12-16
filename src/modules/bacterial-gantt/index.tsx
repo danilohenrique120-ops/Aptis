@@ -22,9 +22,37 @@ import BatchForm from './components/BatchForm';
 import ProductForm from './components/ProductForm';
 import PreventativeForm from './components/PreventativeForm';
 import IndustrialAssetsManager from './components/IndustrialAssetsManager';
-import { AlertTriangle, Calendar, PlayCircle, Layers, ShieldX, AlertOctagon, CheckCircle, Database, RefreshCw, XCircle, Trash2, Clock, CalendarDays, Sliders, ChevronUp, ChevronDown, X, CloudCheck } from 'lucide-react';
+import { SequenciadorFeedbackProvider, useSequenciadorFeedback } from './components/PremiumFeedback';
+import {
+  AlertTriangle,
+  Calendar,
+  PlayCircle,
+  Layers,
+  ShieldX,
+  AlertOctagon,
+  CheckCircle,
+  CheckCircle2,
+  Database,
+  RefreshCw,
+  XCircle,
+  Trash2,
+  Clock,
+  CalendarDays,
+  Sliders,
+  ChevronUp,
+  ChevronDown,
+  X,
+  CloudCheck,
+  Zap,
+  Sparkles,
+  GitBranch,
+  Settings2,
+  Hash,
+  ClipboardList,
+  Award
+} from 'lucide-react';
 import { getAssetsPool, normalizeAssetId, FactoryScaleCounts, DEFAULT_SCALE_COUNTS, Asset } from './types';
-import { getSafeStorage, setSafeStorage, removeSafeStorage } from './utils/storage';
+import { removeSafeStorage } from './utils/storage';
 import { useTenantStorage } from '@/hooks/use-tenant-storage';
 
 const DEFAULT_SCALE_LABELS_MAP: Record<ScaleType, string> = {
@@ -37,10 +65,6 @@ const DEFAULT_SCALE_LABELS_MAP: Record<ScaleType, string> = {
 };
 
 export default function BacterialGanttModule() {
-  const { currentTenant } = useTenant();
-
-  // Tabs: 'gantt' | 'batch' | 'product' | 'preventatives' | 'deviations'
-  const [activeTab, setActiveTab] = useState<'gantt' | 'batch' | 'product' | 'preventatives' | 'deviations'>('gantt');
   const [tintedGlass, setTintedGlass] = useState(true);
 
   useEffect(() => {
@@ -55,6 +79,20 @@ export default function BacterialGanttModule() {
     window.addEventListener('aptis-glass-mode-change', handleModeChange);
     return () => window.removeEventListener('aptis-glass-mode-change', handleModeChange);
   }, []);
+
+  return (
+    <SequenciadorFeedbackProvider tintedGlass={tintedGlass}>
+      <BacterialGanttInner tintedGlass={tintedGlass} />
+    </SequenciadorFeedbackProvider>
+  );
+}
+
+function BacterialGanttInner({ tintedGlass }: { tintedGlass: boolean }) {
+  const { currentTenant } = useTenant();
+  const { notify, confirmAction } = useSequenciadorFeedback();
+
+  // Tabs: 'gantt' | 'batch' | 'product' | 'preventatives' | 'deviations'
+  const [activeTab, setActiveTab] = useState<'gantt' | 'batch' | 'product' | 'preventatives' | 'deviations'>('gantt');
 
   // Core application states loaded from Supabase multi-tenant persistence with instant local cache
   const [recipes, setRecipes] = useTenantStorage<ProductRecipe[]>('bacterial-gantt', 'recipes', INITIAL_RECIPES);
@@ -212,10 +250,11 @@ export default function BacterialGanttModule() {
     errors: PlanningErrorLog[];
   } | null>(null);
 
-  const [showConfigPanels, setShowConfigPanels] = useState<boolean>(() => {
-    const saved = getSafeStorage('pcp_show_config_panels');
-    return saved !== null ? saved === 'true' : true;
-  });
+  // Collapsible Campaign Planner (collapsed by default so Gantt is immediately visible on 1st fold)
+  const [showCampaignPlanner, setShowCampaignPlanner] = useState<boolean>(false);
+  // Slide-Over Plant Configuration Drawer ('shifts' | 'setup' | 'assets')
+  const [showPlantConfigDrawer, setShowPlantConfigDrawer] = useState<boolean>(false);
+  const [plantDrawerTab, setPlantDrawerTab] = useState<'shifts' | 'setup' | 'assets'>('shifts');
 
   // Start Time Optimization states
   const [showAnalyseModal, setShowAnalyseModal] = useState<boolean>(false);
@@ -231,12 +270,6 @@ export default function BacterialGanttModule() {
   const [opNamingMode, setOpNamingMode] = useState<'auto' | 'prefix' | 'custom_list'>('auto');
   const [opPrefixInput, setOpPrefixInput] = useState<string>('');
   const [customOpListInput, setCustomOpListInput] = useState<string>('');
-
-
-
-  useEffect(() => {
-    setSafeStorage('pcp_show_config_panels', String(showConfigPanels));
-  }, [showConfigPanels]);
 
   // Multi-shift management handlers
   const handleUpdateShift = (id: string, updatedFields: Partial<Shift>) => {
@@ -256,11 +289,12 @@ export default function BacterialGanttModule() {
       workDays: [1, 2, 3, 4, 5]
     };
     setShiftConfig(prev => ({ shifts: [...prev.shifts, newShift] }));
+    notify('Novo turno operacional adicionado.', 'success');
   };
 
   const handleDeleteShift = (id: string) => {
     if (shiftConfig.shifts.length <= 1) {
-      alert('Atenção: Mantenha pelo menos um turno configurado para operação.');
+      notify('Mantenha pelo menos um turno configurado para operação da planta.', 'warning', 'Restrição de Escala');
       return;
     }
     setShiftConfig(prev => ({ shifts: prev.shifts.filter(sh => sh.id !== id) }));
@@ -344,43 +378,55 @@ export default function BacterialGanttModule() {
     setPreventatives(prev => prev.filter(p => p.id !== id));
   }, [setPreventatives]);
 
-  const handleClearAllBatches = () => {
-    if (confirm('Atenção: Deseja deletar COMPLETAMENTE todos os lotes do cronograma corrente para uma replanificação do zero?')) {
+  const handleClearAllBatches = async () => {
+    const confirmed = await confirmAction({
+      title: 'Limpar Cronograma Completo',
+      description: 'Deseja remover todos os lotes programados do cronograma atual para iniciar um replanejamento do zero?',
+      confirmLabel: 'Apagar Todos os Lotes',
+      variant: 'danger'
+    });
+    if (confirmed) {
       setBatches([]);
       setPlanningErrors([]);
+      notify('Todos os lotes foram removidos do cronograma.', 'info');
     }
   };
 
-  const handleClearAllData = () => {
-    if (confirm('Atenção: Isso restaurará todos os dados originais de fábrica do PCP para esta conta. Deseja continuar?')) {
-      if (confirm('Você tem certeza absoluta? Essa ação não pode ser desfeita e irá sobrescrever os dados ativos da fábrica.')) {
-        setRecipes(INITIAL_RECIPES);
-        setPreventatives(INITIAL_PREVENTATIVES);
-        setBatches(getInitialBatches());
-        setDeviations([]);
-        setScaleCounts(DEFAULT_SCALE_COUNTS);
-        setCustomAssets(getAssetsPool(DEFAULT_SCALE_COUNTS));
-        setCustomScalesList([]);
-        setCustomScaleLabels(DEFAULT_SCALE_LABELS_MAP);
-        setEnvaseLinesCount(DEFAULT_SCALE_COUNTS.envaseCount);
-        setSetupTimes({
-          'Erlenmeyer': 0,
-          'Balão': 0,
-          '100L': 4,
-          '500L': 6,
-          '3000_5000L': 8,
-          'Envase': 4
-        });
-        setShiftConfig({
-          shifts: [
-            { id: 'sh-1', name: '1º Turno (Seg a Sex)', startHour: '06:00', endHour: '14:00', workDays: [1, 2, 3, 4, 5] },
-            { id: 'sh-2', name: '1º Turno (Ter a Sáb)', startHour: '06:00', endHour: '14:00', workDays: [2, 3, 4, 5, 6] },
-            { id: 'sh-3', name: '2º Turno (Seg a Sex)', startHour: '14:00', endHour: '22:00', workDays: [1, 2, 3, 4, 5] }
-          ]
-        });
-        setPlanningErrors([]);
-        setActiveTab('gantt');
-      }
+  const handleClearAllData = async () => {
+    const confirmed = await confirmAction({
+      title: 'Restaurar Padrão de Fábrica',
+      description: 'Isso restaurará receitas, ativos, escalas, preventivas, turnos e lotes originais de demonstração para esta conta. Esta ação sobrescreverá os dados atuais.',
+      confirmLabel: 'Restaurar Fábrica',
+      variant: 'danger'
+    });
+    if (confirmed) {
+      setRecipes(INITIAL_RECIPES);
+      setPreventatives(INITIAL_PREVENTATIVES);
+      setBatches(getInitialBatches());
+      setDeviations([]);
+      setScaleCounts(DEFAULT_SCALE_COUNTS);
+      setCustomAssets(getAssetsPool(DEFAULT_SCALE_COUNTS));
+      setCustomScalesList([]);
+      setCustomScaleLabels(DEFAULT_SCALE_LABELS_MAP);
+      setEnvaseLinesCount(DEFAULT_SCALE_COUNTS.envaseCount);
+      setSetupTimes({
+        'Erlenmeyer': 0,
+        'Balão': 0,
+        '100L': 4,
+        '500L': 6,
+        '3000_5000L': 8,
+        'Envase': 4
+      });
+      setShiftConfig({
+        shifts: [
+          { id: 'sh-1', name: '1º Turno (Seg a Sex)', startHour: '06:00', endHour: '14:00', workDays: [1, 2, 3, 4, 5] },
+          { id: 'sh-2', name: '1º Turno (Ter a Sáb)', startHour: '06:00', endHour: '14:00', workDays: [2, 3, 4, 5, 6] },
+          { id: 'sh-3', name: '2º Turno (Seg a Sex)', startHour: '14:00', endHour: '22:00', workDays: [1, 2, 3, 4, 5] }
+        ]
+      });
+      setPlanningErrors([]);
+      setActiveTab('gantt');
+      notify('Dados padrão de fábrica restaurados com sucesso.', 'success', 'Fábrica Restaurada');
     }
   };
 
@@ -390,12 +436,12 @@ export default function BacterialGanttModule() {
 
     const recipe = recipes.find(r => r.id === plannerRecipeId);
     if (!recipe) {
-      alert('Por favor, selecione uma receita de produto válida.');
+      notify('Por favor, selecione uma receita de produto válida.', 'warning');
       return;
     }
 
     if (targetVolume <= 0) {
-      alert('Insira uma meta de volume maior que zero.');
+      notify('Insira uma meta de volume maior que zero.', 'warning');
       return;
     }
 
@@ -458,6 +504,7 @@ export default function BacterialGanttModule() {
 
     if (inShiftToSave.length > 0) {
       setBatches(prev => [...prev, ...inShiftToSave]);
+      notify(`${inShiftToSave.length} lote(s) de ${recipe.name} sequenciados no Gantt.`, 'success', 'Campanha Gerada');
     }
 
     if (outOfShiftToSave.length > 0) {
@@ -496,7 +543,7 @@ export default function BacterialGanttModule() {
       .filter(item => item.enabled && item.volume > 0);
 
     if (selectedItems.length === 0) {
-      alert('Selecione pelo menos um produto do mix com volume maior que zero.');
+      notify('Selecione pelo menos um produto do mix com volume maior que zero.', 'warning');
       return;
     }
 
@@ -625,6 +672,7 @@ export default function BacterialGanttModule() {
 
     if (allInShiftBatches.length > 0) {
       setBatches(prev => [...prev, ...allInShiftBatches]);
+      notify(`${allInShiftBatches.length} lote(s) do mix sequenciados no Gantt.`, 'success', 'Mix Programado');
     }
 
     if (allOutOfShiftBatches.length > 0) {
@@ -649,7 +697,7 @@ export default function BacterialGanttModule() {
   const handleBypassErrorScheduling = (err: PlanningErrorLog) => {
     const recipe = recipes.find(r => r.id === err.productId);
     if (!recipe) {
-      alert('Produto associado não encontrado.');
+      notify('Produto associado não encontrado.', 'error');
       return;
     }
 
@@ -682,8 +730,9 @@ export default function BacterialGanttModule() {
 
       setBatches(prev => [newBatch, ...prev]);
       setPlanningErrors(prev => prev.filter(e => e.id !== err.id));
+      notify(`Lote ${err.lotNumber} autorizado e agendado em regime extraordinário.`, 'success');
     } catch (e: any) {
-      alert(`Falha no sequenciamento físico: ${e.message || 'Colisão de recursos em reatores.'}`);
+      notify(`Falha no sequenciamento físico: ${e.message || 'Colisão de recursos em reatores.'}`, 'error');
     }
   };
 
@@ -695,10 +744,17 @@ export default function BacterialGanttModule() {
     setDeviations(prev => prev.filter(d => d.id !== id));
   }, [setDeviations]);
 
-  const handleClearAllDeviations = () => {
-    if (confirm('Deseja realmente limpar permanentemente todo o histórico de desvios operacionais?')) {
+  const handleClearAllDeviations = async () => {
+    const confirmed = await confirmAction({
+      title: 'Limpar Histórico de Desvios',
+      description: 'Deseja limpar permanentemente todo o histórico de ocorrências e desvios operacionais registrados?',
+      confirmLabel: 'Limpar Histórico',
+      variant: 'danger'
+    });
+    if (confirmed) {
       setDeviations([]);
       removeSafeStorage('pcp_deviations');
+      notify('Histórico de ocorrências limpo.', 'info');
     }
   };
 
@@ -722,13 +778,14 @@ export default function BacterialGanttModule() {
     });
 
     if (batchesToDelete.length === 0) {
-      alert('Nenhum lote encontrado para os critérios selecionados.');
+      notify('Nenhum lote encontrado para os critérios selecionados.', 'warning');
       return;
     }
 
     const idsToDelete = new Set(batchesToDelete.map(b => b.id));
     setBatches(prev => prev.filter(b => !idsToDelete.has(b.id)));
-  }, [batches, recipes, setBatches]);
+    notify(`${batchesToDelete.length} lote(s) removidos do cronograma.`, 'info');
+  }, [batches, recipes, setBatches, notify]);
 
   const performAnalysis = async (restrictValue: boolean) => {
     let items: { recipe: ProductRecipe; targetVolume: number }[] = [];
@@ -952,11 +1009,11 @@ export default function BacterialGanttModule() {
     if (planningModeTab === 'single') {
       const recipe = recipes.find(r => r.id === plannerRecipeId);
       if (!recipe) {
-        alert('Por favor, selecione uma receita de produto válida.');
+        notify('Por favor, selecione uma receita de produto válida.', 'warning');
         return;
       }
       if (targetVolume <= 0) {
-        alert('Insira uma meta de volume maior que zero.');
+        notify('Insira uma meta de volume maior que zero.', 'warning');
         return;
       }
       items.push({ recipe, targetVolume });
@@ -975,7 +1032,7 @@ export default function BacterialGanttModule() {
         .filter(item => item.enabled && item.volume > 0);
 
       if (selectedItems.length === 0) {
-        alert('Selecione pelo menos um produto do mix com volume maior que zero.');
+        notify('Selecione pelo menos um produto do mix com volume maior que zero.', 'warning');
         return;
       }
 
@@ -1146,7 +1203,7 @@ export default function BacterialGanttModule() {
       token: Date.now()
     });
     setActiveTab('gantt');
-    alert(`Planejamento gerado com sucesso para início em ${formatFullDate(sug.startDateTime)}!`);
+    notify(`Planejamento gerado com sucesso para início em ${formatFullDate(sug.startDateTime)}.`, 'success', 'Cenário Aplicado');
   };
 
   // real-time analysis KPIs
@@ -1234,20 +1291,40 @@ export default function BacterialGanttModule() {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setShowConfigPanels(prev => !prev)}
+              onClick={() => {
+                setActiveTab('gantt');
+                setShowCampaignPlanner(prev => !prev);
+              }}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer border ${
+                showCampaignPlanner
+                  ? 'bg-indigo-600 border-indigo-500 text-white shadow-lg shadow-indigo-600/25'
+                  : tintedGlass
+                  ? 'bg-white/10 hover:bg-white/15 border-white/15 text-slate-200 hover:text-white'
+                  : 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700'
+              }`}
+              title="Abrir Planejador Automático de Campanha e Mix"
+            >
+              <Sparkles size={14} className={showCampaignPlanner ? 'text-amber-300' : (tintedGlass ? 'text-cyan-300' : 'text-indigo-600')} />
+              <span>Planejar Campanha / Mix</span>
+              {showCampaignPlanner ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowPlantConfigDrawer(true)}
               className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer border ${
                 tintedGlass
                   ? 'bg-white/10 hover:bg-white/15 border-white/15 text-slate-200 hover:text-white'
                   : 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700'
               }`}
-              title="Ocultar / Exibir Painéis de Turnos e Capacidades"
+              title="Configurar Turnos, Setup/CIP e Mapeamento de Ativos da Planta"
             >
-              <Sliders size={14} className={tintedGlass ? 'text-amber-300' : 'text-amber-600'} />
-              {showConfigPanels ? 'Ocultar Painéis PCP' : 'Exibir Painéis PCP'}
+              <Settings2 size={14} className={tintedGlass ? 'text-amber-300' : 'text-amber-600'} />
+              <span>Planta & Turnos</span>
             </button>
 
             <span
-              className={`text-xs px-3.5 py-2 rounded-xl font-semibold flex items-center gap-1.5 border select-none ${
+              className={`text-xs px-3 py-2 rounded-xl font-semibold flex items-center gap-1.5 border select-none ${
                 tintedGlass
                   ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300'
                   : 'bg-emerald-50 border-emerald-200 text-emerald-700'
@@ -1255,19 +1332,20 @@ export default function BacterialGanttModule() {
               title="Dados sincronizados automaticamente com o banco multi-tenant Aptis Cloud"
             >
               <CloudCheck size={14} />
-              <span>Aptis Cloud Ativa</span>
+              <span className="hidden sm:inline">Aptis Cloud</span>
             </span>
 
             <button
               onClick={handleClearAllData}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer border ${
+              className={`px-3 py-2 rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer border ${
                 tintedGlass
                   ? 'bg-white/10 hover:bg-white/15 border-white/15 text-slate-200'
                   : 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700'
               }`}
-              title="Resetar dados para exemplo de fábrica padrão"
+              title="Restaurar dados para exemplo de fábrica padrão"
             >
-              <Database size={14} /> Resetar Fábrica
+              <Database size={14} />
+              <span className="hidden xl:inline">Resetar Fábrica</span>
             </button>
 
             <button
@@ -1435,655 +1513,442 @@ export default function BacterialGanttModule() {
           </button>
         </div>
 
-        {/* Cápsula de Status de Ativos da Planta */}
-        <div
-          className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl text-xs transition-all ${
-            tintedGlass
-              ? 'aptis-glass-dark text-white'
-              : 'bg-white border border-slate-200/90 shadow-2xs text-slate-800'
-          }`}
-        >
-          <Database className={`w-3.5 h-3.5 ${tintedGlass ? 'text-cyan-400' : 'text-cyan-600'}`} />
-          <span className={`text-[10px] font-bold uppercase tracking-wider ${tintedGlass ? 'text-slate-400' : 'text-slate-500'}`}>
-            ATIVOS DA PLANTA:
-          </span>
-          <span className={`font-bold font-mono ${tintedGlass ? 'text-cyan-300' : 'text-slate-900'}`}>
-            {customAssets.length} Vasos / Linhas
-          </span>
+        {/* Cápsula clicável de Ativos & Turnos da Planta */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setPlantDrawerTab('assets');
+              setShowPlantConfigDrawer(true);
+            }}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl text-xs transition-all cursor-pointer border ${
+              tintedGlass
+                ? 'aptis-glass-dark hover:border-cyan-400/40 text-white border-white/10'
+                : 'bg-white hover:bg-slate-50 border-slate-200/90 shadow-2xs text-slate-800'
+            }`}
+            title="Clique para gerenciar ativos, turnos e setup da planta"
+          >
+            <Database className={`w-3.5 h-3.5 ${tintedGlass ? 'text-cyan-400' : 'text-cyan-600'}`} />
+            <span className={`text-[10px] font-bold uppercase tracking-wider ${tintedGlass ? 'text-slate-400' : 'text-slate-500'}`}>
+              PLANTA:
+            </span>
+            <span className={`font-bold font-mono ${tintedGlass ? 'text-cyan-300' : 'text-slate-900'}`}>
+              {customAssets.length} Vasos • {shiftConfig.shifts.length} Turnos
+            </span>
+            <Settings2 size={12} className={tintedGlass ? 'text-slate-400' : 'text-slate-500'} />
+          </button>
         </div>
       </div>
 
       {/* DASHBOARD CONTAINER WITH TABS */}
-      <main className="flex-1 w-full space-y-6 flex flex-col justify-start">
+      <main className="flex-1 w-full space-y-4 flex flex-col justify-start">
 
         {/* TAB ACTIVE CONTENT RENDER */}
         <div className="flex-1 flex flex-col justify-start">
           {activeTab === 'gantt' && (
-            <div className="space-y-6 flex flex-col justify-start">
-              
-              {/* HEADER DA SEÇÃO DE CONFIGURAÇÃO COM BOTÃO DE TOGGLE/MINIMIZAR */}
-              <div className="flex justify-between items-center bg-white px-4 py-2.5 rounded-xl border border-slate-200 shadow-xs shrink-0 select-none">
-                <div className="flex items-center gap-2">
-                  <Sliders size={14} className="text-slate-500" />
-                  <span className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider">Painéis de Configuração Operacional e Metas (PCP)</span>
-                </div>
-                <button
-                  onClick={() => setShowConfigPanels(!showConfigPanels)}
-                  className="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-slate-800 rounded-lg text-xs font-bold transition-all flex items-center gap-1 cursor-pointer border border-slate-200 shadow-2xs"
-                  title={showConfigPanels ? "Minimizar painéis de configuração" : "Expandir painéis de configuração"}
-                >
-                  {showConfigPanels ? (
-                    <>
-                      <ChevronUp size={14} /> Minimizar Painéis
-                    </>
-                  ) : (
-                    <>
-                      <ChevronDown size={14} /> Expandir Painéis
-                    </>
-                  )}
-                </button>
-              </div>
+            <div className="space-y-4 flex flex-col justify-start">
 
-              {/* TRIPLE CONFIGURATION PANELS */}
-              {showConfigPanels && (
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                
-                {/* PANEL 1: CONFIGURAÇÃO DE TURNOS OPERACIONAIS */}
-                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4 flex flex-col justify-between">
-                  <div>
-                    <div className="flex items-center justify-between border-b border-slate-100 pb-3" id="shifts-manager-header">
-                      <div className="flex items-center gap-2">
-                        <Clock size={16} className="text-amber-500" />
-                        <h3 className="font-bold text-slate-800 text-xs uppercase tracking-wider">Escalas de Turnos Operacionais (PCP)</h3>
+              {/* RETRACTABLE CAMPAIGN & MIX AUTO-PLANNER (ON-DEMAND, KEEPS GANTT ON 1ST FOLD) */}
+              {showCampaignPlanner && (
+                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4 animate-fadeIn">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-8 h-8 rounded-xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center">
+                        <CalendarDays size={16} />
                       </div>
-                      <button
-                        type="button"
-                        onClick={handleAddShift}
-                        className="text-[10px] font-bold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 px-2 py-1 rounded transition-colors cursor-pointer"
-                        id="btn-add-new-shift"
-                      >
-                        + Novo Turno
-                      </button>
-                    </div>
-                    
-                    <div className="space-y-4 mt-4 max-h-[450px] overflow-y-auto pr-1" id="shifts-list-container">
-                      {shiftConfig.shifts.map((sh) => (
-                        <div key={sh.id} className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-3 relative">
-                          {/* Name and delete */}
-                          <div className="flex items-center justify-between gap-2">
-                            <input
-                              type="text"
-                              value={sh.name}
-                              onChange={(e) => handleUpdateShift(sh.id, { name: e.target.value })}
-                              className="bg-transparent border-b border-transparent hover:border-slate-300 focus:border-slate-500 text-xs font-bold text-slate-800 focus:outline-none py-0.5 px-1 truncate flex-1"
-                              placeholder="Nome do turno..."
-                            />
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteShift(sh.id)}
-                              className="text-rose-600 hover:text-rose-700 p-1 rounded hover:bg-rose-50 transition-colors cursor-pointer"
-                              title="Excluir este turno"
-                            >
-                              <Trash2 size={13} />
-                            </button>
-                          </div>
-
-                          {/* Hours selectors */}
-                          <div className="grid grid-cols-2 gap-2">
-                            <div className="space-y-1">
-                              <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">Entrada</label>
-                              <select
-                                value={sh.startHour}
-                                onChange={(e) => handleUpdateShift(sh.id, { startHour: e.target.value })}
-                                className="w-full px-1.5 py-1 bg-white border border-slate-200 rounded-lg text-[11px] font-mono font-bold text-slate-700 focus:outline-none"
-                              >
-                                {Array.from({ length: 24 }, (_, i) => {
-                                  const h = String(i).padStart(2, '0') + ':00';
-                                  return <option key={h} value={h}>{h} hs</option>;
-                                })}
-                              </select>
-                            </div>
-
-                            <div className="space-y-1">
-                              <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">Saída</label>
-                              <select
-                                value={sh.endHour}
-                                onChange={(e) => handleUpdateShift(sh.id, { endHour: e.target.value })}
-                                className="w-full px-1.5 py-1 bg-white border border-slate-200 rounded-lg text-[11px] font-mono font-bold text-slate-700 focus:outline-none"
-                              >
-                                {Array.from({ length: 24 }, (_, i) => {
-                                  const h = String(i).padStart(2, '0') + ':00';
-                                  return <option key={h} value={h}>{h} hs</option>;
-                                })}
-                              </select>
-                            </div>
-                          </div>
-
-                          {/* Workdays selector */}
-                          <div className="space-y-1">
-                            <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">Escala de Trabalho</label>
-                            <div className="flex gap-1">
-                              {[
-                                { index: 1, label: 'Seg' },
-                                { index: 2, label: 'Ter' },
-                                { index: 3, label: 'Qua' },
-                                { index: 4, label: 'Qui' },
-                                { index: 5, label: 'Sex' },
-                                { index: 6, label: 'Sáb' },
-                                { index: 0, label: 'Dom' }
-                              ].map((d, dIdx) => {
-                                const isActive = sh.workDays.includes(d.index);
-                                return (
-                                  <button
-                                    key={dIdx}
-                                    type="button"
-                                    onClick={() => {
-                                      const list = sh.workDays.includes(d.index)
-                                        ? sh.workDays.filter(i => i !== d.index)
-                                        : [...sh.workDays, d.index];
-                                      handleUpdateShift(sh.id, { workDays: list.sort() });
-                                    }}
-                                    className={`flex-1 text-[10px] py-1 font-bold rounded border transition-all cursor-pointer ${
-                                      isActive
-                                        ? 'bg-slate-900 border-slate-900 text-white shadow-xs'
-                                        : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-400'
-                                    }`}
-                                  >
-                                    {d.label}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                  
-                  <div className="pt-2 border-t border-slate-100 block">
-                    <p className="text-[9px] text-slate-400 font-medium leading-normal">
-                      *Reatores operam 24/7 de forma contínua. Inoculação, transferências internas e envase exigem turnos ativos de escala definida acima.
-                    </p>
-                  </div>
-                </div>
-                
-                {/* PANEL 2: PLANEJAMENTO MENSAL POR META DE VOLUME */}
-                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
-                  <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-                    <CalendarDays size={16} className="text-emerald-500" />
-                    <h3 className="font-bold text-slate-800 text-xs uppercase tracking-wider">Planejamento Periódico por Meta de Volume</h3>
-                  </div>
-                  
-                  {/* Selector de modo: Único ou Mix */}
-                  <div className="flex border-b border-slate-100 pb-2 mb-3 gap-4 justify-between items-center">
-                    <div className="flex gap-4">
-                      <button
-                        type="button"
-                        onClick={() => setPlanningModeTab('single')}
-                        className={`text-xs font-bold pb-1 cursor-pointer transition-all ${
-                          planningModeTab === 'single'
-                            ? 'text-indigo-600 border-b-2 border-indigo-600'
-                            : 'text-slate-400 hover:text-slate-600'
-                        }`}
-                      >
-                        Lote Único
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPlanningModeTab('mix')}
-                        className={`text-xs font-bold pb-1 cursor-pointer transition-all ${
-                          planningModeTab === 'mix'
-                            ? 'text-indigo-600 border-b-2 border-indigo-600'
-                            : 'text-slate-400 hover:text-slate-600'
-                        }`}
-                      >
-                        Mix de Produtos
-                      </button>
+                      <div>
+                        <h3 className="font-extrabold text-slate-800 text-xs uppercase tracking-wider">
+                          Planejamento Automático por Meta de Volume (APS)
+                        </h3>
+                        <p className="text-[11px] text-slate-500 font-medium">
+                          Sequenciamento em cascata por produto único ou mix prioritário com rastreabilidade de OPs
+                        </p>
+                      </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={handleAnalyseBestStart}
-                      className="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-lg text-[10px] font-black tracking-tight transition-all flex items-center gap-1 shadow-2xs cursor-pointer"
-                      title="Encontrar a melhor data e horário de início no mês"
-                    >
-                      ⚡ Analisar Início
-                    </button>
-                  </div>
-
-                  {planningModeTab === 'mix' ? (
-                    <form onSubmit={handleAutoPlanMix} className="space-y-4">
-                      <div className="grid grid-cols-2 gap-4">
-                        {/* Data inicial do plano */}
-                        <div className="space-y-1.5 col-span-2 sm:col-span-1">
-                          <div className="flex justify-between items-center">
-                            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest block">Data Início da Campanha (Comum)</label>
-                            <button
-                              type="button"
-                              onClick={() => setPlannerStart(getTodayDateTimeStr('08:00'))}
-                              className="text-[9px] font-extrabold text-indigo-600 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 px-1.5 py-0.5 rounded cursor-pointer transition-colors"
-                              title="Usar data de hoje"
-                            >
-                              📅 Hoje
-                            </button>
-                          </div>
-                          <input
-                            type="datetime-local"
-                            value={plannerStart}
-                            onChange={(e) => setPlannerStart(e.target.value)}
-                            className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono font-semibold text-slate-700"
-                            required
-                          />
-                        </div>
-                        <div className="col-span-2 sm:col-span-1 flex items-end">
-                          <span className="text-[10px] text-slate-400 leading-relaxed font-semibold">
-                            *O motor PCP agendará sequencialmente os produtos marcados na ordem de prioridade definida abaixo.
-                          </span>
-                        </div>
-
-                        {/* Checkbox de Ajuste de Lead-Time e Restrição ao Mês */}
-                        <div className="col-span-2 flex items-center gap-2 bg-indigo-50/40 p-2.5 rounded-xl border border-indigo-100/60">
-                          <input
-                            type="checkbox"
-                            id="use-lead-time-mix"
-                            checked={useLeadTimePlanning}
-                            onChange={(e) => setUseLeadTimePlanning(e.target.checked)}
-                            className="w-3.5 h-3.5 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                          />
-                          <label htmlFor="use-lead-time-mix" className="text-[10px] font-black text-slate-700 cursor-pointer select-none">
-                            Ajustar início pelo Lead-Time (antecipa Erlen para envasar na data escolhida e restringe ao mês útil)
-                          </label>
-                        </div>
-                      </div>
-
-                      {/* Lista de Produtos do Mix */}
-                      <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
-                        {recipes.map((r) => {
-                          const config = mixConfig[r.id] || { enabled: false, volume: r.yieldPerBatch * 3, priority: 1 };
-                          return (
-                            <div key={r.id} className="flex items-center gap-2 p-2 bg-slate-50 border border-slate-200 rounded-lg text-xs">
-                              {/* Habilitado */}
-                              <input
-                                type="checkbox"
-                                checked={config.enabled}
-                                onChange={(e) => setMixConfig(prev => ({
-                                  ...prev,
-                                  [r.id]: { ...prev[r.id], enabled: e.target.checked }
-                                }))}
-                                className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                              />
-
-                              {/* Nome do Produto */}
-                              <div className="flex-1 min-w-0">
-                                <p className="font-bold truncate text-slate-700">{r.name}</p>
-                                <p className="text-[9px] text-slate-400 font-mono">Rend: {r.yieldPerBatch.toLocaleString('pt-BR')} L/Lote</p>
-                              </div>
-
-                              {/* Volume (apenas habilitado se checkbox estiver ativo) */}
-                              <div className="w-28 flex items-center gap-1">
-                                <input
-                                  type="number"
-                                  placeholder="Volume"
-                                  disabled={!config.enabled}
-                                  value={config.volume}
-                                  onChange={(e) => setMixConfig(prev => ({
-                                    ...prev,
-                                    [r.id]: { ...prev[r.id], volume: Math.max(0, parseInt(e.target.value) || 0) }
-                                  }))}
-                                  className="w-full px-1.5 py-1 bg-white border border-slate-200 rounded text-center font-mono text-[11px] disabled:bg-slate-100 disabled:text-slate-400 font-bold"
-                                />
-                                <span className="text-[9px] text-slate-400 font-bold">L</span>
-                              </div>
-
-                              {/* Prioridade/Sequência */}
-                              <div className="w-16">
-                                <select
-                                  disabled={!config.enabled}
-                                  value={config.priority}
-                                  onChange={(e) => setMixConfig(prev => ({
-                                    ...prev,
-                                    [r.id]: { ...prev[r.id], priority: parseInt(e.target.value) || 1 }
-                                  }))}
-                                  className="w-full px-1 py-1 bg-white border border-slate-200 rounded text-center text-[11px] font-bold text-slate-700 disabled:bg-slate-100 disabled:text-slate-400 cursor-pointer"
-                                >
-                                  {Array.from({ length: recipes.length }, (_, i) => (
-                                    <option key={i + 1} value={i + 1}>
-                                      {i + 1}º
-                                    </option>
-                                  ))}
-                                </select>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-
-                      {/* GESTÃO E ESTRATÉGIA DE OPs DO CLIENTE / ERP */}
-                      <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2">
-                        <div className="flex items-center justify-between">
-                          <label className="text-[10px] font-black text-slate-700 uppercase tracking-wider block">
-                            Estratégia de Numeração de OPs (ERP)
-                          </label>
-                          <span className="text-[9px] text-indigo-600 font-bold bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-100">
-                            🧬 Rastreabilidade por Escala
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-3 gap-1 text-xs">
-                          <button
-                            type="button"
-                            onClick={() => setOpNamingMode('auto')}
-                            className={`py-1.5 px-1 rounded-lg text-[9px] font-bold transition-all cursor-pointer ${
-                              opNamingMode === 'auto'
-                                ? 'bg-slate-900 text-white shadow-2xs'
-                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
-                            }`}
-                          >
-                            ⚙️ Auto (PRE-L001)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setOpNamingMode('prefix')}
-                            className={`py-1.5 px-1 rounded-lg text-[9px] font-bold transition-all cursor-pointer ${
-                              opNamingMode === 'prefix'
-                                ? 'bg-slate-900 text-white shadow-2xs'
-                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
-                            }`}
-                          >
-                            🔢 OP Inicial
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setOpNamingMode('custom_list')}
-                            className={`py-1.5 px-1 rounded-lg text-[9px] font-bold transition-all cursor-pointer ${
-                              opNamingMode === 'custom_list'
-                                ? 'bg-slate-900 text-white shadow-2xs'
-                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
-                            }`}
-                          >
-                            📋 Colar OPs ERP
-                          </button>
-                        </div>
-
-                        {opNamingMode === 'prefix' && (
-                          <div className="pt-1 animate-fadeIn">
-                            <label className="text-[9px] font-bold text-slate-500 uppercase tracking-tight block">Número / Prefixo Inicial da OP</label>
-                            <input
-                              type="text"
-                              value={opPrefixInput}
-                              onChange={(e) => setOpPrefixInput(e.target.value)}
-                              placeholder="Ex: OP-9040 (gerará OP-9040, OP-9041...)"
-                              className="w-full mt-1 px-2.5 py-1 bg-white border border-slate-300 rounded font-mono font-bold text-xs text-slate-800"
-                            />
-                          </div>
-                        )}
-
-                        {opNamingMode === 'custom_list' && (
-                          <div className="pt-1 animate-fadeIn">
-                            <label className="text-[9px] font-bold text-slate-500 uppercase tracking-tight block">Lista de OPs do ERP (uma por linha ou vírgula)</label>
-                            <textarea
-                              value={customOpListInput}
-                              onChange={(e) => setCustomOpListInput(e.target.value)}
-                              placeholder="Colar OPs exatas do cliente:&#10;OP-1024&#10;OP-1029&#10;OP-1055"
-                              className="w-full mt-1 px-2.5 py-1 bg-white border border-slate-300 rounded font-mono text-[11px] text-slate-800 min-h-14"
-                            />
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Botões de Ações do Mix */}
-                      <div className="flex gap-2 pt-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
                         <button
-                          type="submit"
-                          className="flex-1 flex items-center justify-center gap-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold py-2 rounded-lg transition-colors shadow-xs cursor-pointer h-9"
-                          title="Gerar Sequenciamento de Mix de Produtos"
+                          type="button"
+                          onClick={() => setPlanningModeTab('single')}
+                          className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer transition-all ${
+                            planningModeTab === 'single'
+                              ? 'bg-indigo-600 text-white shadow-2xs'
+                              : 'text-slate-500 hover:text-slate-800'
+                          }`}
                         >
-                          <RefreshCw size={12} /> Gerar Mix
+                          Produto Único
                         </button>
                         <button
                           type="button"
-                          onClick={handleClearAllBatches}
-                          className="flex items-center justify-center bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-600 p-2 rounded-lg transition-colors cursor-pointer h-9"
-                          title="Apagar TODOS os lotes cadastrados"
+                          onClick={() => setPlanningModeTab('mix')}
+                          className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer transition-all ${
+                            planningModeTab === 'mix'
+                              ? 'bg-indigo-600 text-white shadow-2xs'
+                              : 'text-slate-500 hover:text-slate-800'
+                          }`}
                         >
-                          <Trash2 size={14} />
+                          Mix de Produtos
                         </button>
                       </div>
-                    </form>
-                  ) : (
-                    <form onSubmit={handleAutoPlan} className="space-y-4">
-                      <div className="grid grid-cols-2 gap-4">
-                        {/* Product select */}
-                        <div className="space-y-1.5 col-span-2 sm:col-span-1">
-                          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest block">Selecionar Produto</label>
-                          <select
-                            value={plannerRecipeId}
-                            onChange={(e) => setPlannerRecipeId(e.target.value)}
-                            className="w-full px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-700 focus:outline-none"
-                            required
-                          >
-                            {recipes.map(r => (
-                              <option key={r.id} value={r.id}>
-                                {r.name} (Rend: {r.yieldPerBatch?.toLocaleString('pt-BR') || '3.000'}L)
-                              </option>
-                            ))}
-                          </select>
-                        </div>
 
-                        {/* Meta volume */}
-                        <div className="space-y-1.5 col-span-2 sm:col-span-1">
-                          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest block">Meta Mensal (L / Doses)</label>
-                          <div className="relative">
+                      <button
+                        type="button"
+                        onClick={handleAnalyseBestStart}
+                        className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-black tracking-tight transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                        title="Varrer o mês e encontrar a melhor data e horário de início"
+                      >
+                        <Zap size={13} /> Otimizar Melhor Início
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setShowCampaignPlanner(false)}
+                        className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                        title="Recolher planejador"
+                      >
+                        <X size={16} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {planningModeTab === 'mix' ? (
+                    <form onSubmit={handleAutoPlanMix} className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                      <div className="lg:col-span-7 space-y-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div className="space-y-1.5">
+                            <div className="flex justify-between items-center">
+                              <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest block">Início da Campanha</label>
+                              <button
+                                type="button"
+                                onClick={() => setPlannerStart(getTodayDateTimeStr('08:00'))}
+                                className="text-[10px] font-extrabold text-indigo-600 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 px-2 py-0.5 rounded cursor-pointer transition-colors flex items-center gap-1"
+                              >
+                                <Calendar size={10} /> Hoje
+                              </button>
+                            </div>
                             <input
-                              type="number"
-                              min="1"
-                              value={targetVolume}
-                              onChange={(e) => setTargetVolume(Math.max(1, parseInt(e.target.value) || 1))}
-                              className="w-full pl-3 pr-8 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono font-bold text-slate-700"
+                              type="datetime-local"
+                              value={plannerStart}
+                              onChange={(e) => setPlannerStart(e.target.value)}
+                              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-semibold text-slate-700"
                               required
                             />
-                            <span className="absolute right-2.5 top-1.5 text-[10px] uppercase font-bold text-slate-400 pointer-events-none">Litros</span>
                           </div>
-                        </div>
-                      </div>
 
-                      <div className="grid grid-cols-2 gap-4">
-                        {/* Data inicial do plano */}
-                        <div className="space-y-1.5 col-span-2 sm:col-span-1">
-                          <div className="flex justify-between items-center">
-                            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest block">Data Início da Campanha</label>
-                            <button
-                              type="button"
-                              onClick={() => setPlannerStart(getTodayDateTimeStr('08:00'))}
-                              className="text-[9px] font-extrabold text-indigo-600 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 px-1.5 py-0.5 rounded cursor-pointer transition-colors"
-                              title="Usar data de hoje"
-                            >
-                              📅 Hoje
-                            </button>
-                          </div>
-                          <input
-                            type="datetime-local"
-                            value={plannerStart}
-                            onChange={(e) => setPlannerStart(e.target.value)}
-                            className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono font-semibold text-slate-700"
-                            required
-                          />
-                        </div>
-
-                        {/* Checkbox de Ajuste de Lead-Time e Restrição ao Mês */}
-                        <div className="col-span-2 sm:col-span-1 flex items-center gap-2 bg-indigo-50/40 p-2.5 rounded-xl border border-indigo-100/60">
-                          <input
-                            type="checkbox"
-                            id="use-lead-time-single"
-                            checked={useLeadTimePlanning}
-                            onChange={(e) => setUseLeadTimePlanning(e.target.checked)}
-                            className="w-3.5 h-3.5 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                          />
-                          <label htmlFor="use-lead-time-single" className="text-[10px] font-black text-slate-700 cursor-pointer select-none">
-                            Ajustar início pelo Lead-Time (antecipa Erlen para envasar na data escolhida e restringe ao mês útil)
-                          </label>
-                        </div>
-                      </div>
-
-                      {/* GESTÃO E ESTRATÉGIA DE OPs DO CLIENTE / ERP */}
-                      <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2">
-                        <div className="flex items-center justify-between">
-                          <label className="text-[10px] font-black text-slate-700 uppercase tracking-wider block">
-                            Estratégia de Numeração de OPs (ERP)
-                          </label>
-                          <span className="text-[9px] text-indigo-600 font-bold bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-100">
-                            🧬 Rastreabilidade por Escala
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-3 gap-1 text-xs">
-                          <button
-                            type="button"
-                            onClick={() => setOpNamingMode('auto')}
-                            className={`py-1.5 px-1 rounded-lg text-[9px] font-bold transition-all cursor-pointer ${
-                              opNamingMode === 'auto'
-                                ? 'bg-slate-900 text-white shadow-2xs'
-                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
-                            }`}
-                          >
-                            ⚙️ Auto (PRE-L001)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setOpNamingMode('prefix')}
-                            className={`py-1.5 px-1 rounded-lg text-[9px] font-bold transition-all cursor-pointer ${
-                              opNamingMode === 'prefix'
-                                ? 'bg-slate-900 text-white shadow-2xs'
-                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
-                            }`}
-                          >
-                            🔢 OP Inicial
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setOpNamingMode('custom_list')}
-                            className={`py-1.5 px-1 rounded-lg text-[9px] font-bold transition-all cursor-pointer ${
-                              opNamingMode === 'custom_list'
-                                ? 'bg-slate-900 text-white shadow-2xs'
-                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
-                            }`}
-                          >
-                            📋 Colar OPs ERP
-                          </button>
-                        </div>
-
-                        {opNamingMode === 'prefix' && (
-                          <div className="pt-1 animate-fadeIn">
-                            <label className="text-[9px] font-bold text-slate-500 uppercase tracking-tight block">Número / Prefixo Inicial da OP</label>
+                          <div className="flex items-center gap-2.5 bg-indigo-50/40 p-3 rounded-xl border border-indigo-100/60">
                             <input
-                              type="text"
-                              value={opPrefixInput}
-                              onChange={(e) => setOpPrefixInput(e.target.value)}
-                              placeholder="Ex: OP-9040 (gerará OP-9040, OP-9041...)"
-                              className="w-full mt-1 px-2.5 py-1 bg-white border border-slate-300 rounded font-mono font-bold text-xs text-slate-800"
+                              type="checkbox"
+                              id="use-lead-time-mix"
+                              checked={useLeadTimePlanning}
+                              onChange={(e) => setUseLeadTimePlanning(e.target.checked)}
+                              className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
                             />
+                            <label htmlFor="use-lead-time-mix" className="text-[10px] font-bold text-slate-700 cursor-pointer select-none leading-snug">
+                              Ajustar pelo Lead-Time (antecipa Erlenmeyer para envasar na data alvo e restringe ao mês)
+                            </label>
                           </div>
-                        )}
-
-                        {opNamingMode === 'custom_list' && (
-                          <div className="pt-1 animate-fadeIn">
-                            <label className="text-[9px] font-bold text-slate-500 uppercase tracking-tight block">Lista de OPs do ERP (uma por linha ou vírgula)</label>
-                            <textarea
-                              value={customOpListInput}
-                              onChange={(e) => setCustomOpListInput(e.target.value)}
-                              placeholder="Colar OPs exatas do cliente:&#10;OP-1024&#10;OP-1029&#10;OP-1055"
-                              className="w-full mt-1 px-2.5 py-1 bg-white border border-slate-300 rounded font-mono text-[11px] text-slate-800 min-h-14"
-                            />
-                          </div>
-                        )}
-                      </div>
-
-                        {/* Botões de Ações */}
-                        <div className="flex items-end gap-2 col-span-2 sm:col-span-1">
-                          <button
-                            type="submit"
-                            className="flex-1 flex items-center justify-center gap-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold py-2 rounded-lg transition-colors shadow-xs cursor-pointer h-9 shrink-0"
-                            title="Gerar Sequenciamento de Planejamento Automático PCP"
-                          >
-                            <RefreshCw size={12} /> Gerar Planejamento
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleClearAllBatches}
-                            className="flex items-center justify-center bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-600 p-2 rounded-lg transition-colors cursor-pointer h-9"
-                            title="Apagar TODOS os lotes cadastrados"
-                          >
-                            <Trash2 size={14} />
-                          </button>
                         </div>
-                    </form>
-                  )}
-                </div>
 
-                {/* PANEL 3: RESTRIÇÕES INDUSTRIAIS: SETUP/CIP E LINHAS DE ENVASE ATIVAS */}
-                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4 flex flex-col justify-between">
-                  <div>
-                    <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-                      <Sliders size={16} className="text-slate-700" />
-                      <h3 className="font-bold text-slate-800 text-xs uppercase tracking-wider">Configuração de Restrições Industriais</h3>
-                    </div>
-
-                    <div className="space-y-4 mt-4">
-                      {/* Setup/CIP post batch timings per Equipment scale */}
-                      <div className="space-y-3">
-                        <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Tempos de Setup / Preparação (CIP) pós-lote</label>
-                        <div className="grid grid-cols-2 gap-3 text-xs">
-                          {Array.from(new Set([...Object.keys(setupTimes), ...customScalesList])).map((scKey) => {
-                            const label = scKey === '3000_5000L' ? 'Tanque 3kL/5kL' : scKey === 'Envase' ? 'Envase' : `Biorr. ${scKey}`;
+                        <div className="space-y-2 max-h-[200px] overflow-y-auto pr-1">
+                          {recipes.map((r) => {
+                            const config = mixConfig[r.id] || { enabled: false, volume: r.yieldPerBatch * 3, priority: 1 };
+                            const colorOb = COLOR_OPTIONS.find(o => o.value === r.color) || COLOR_OPTIONS[0];
                             return (
-                              <div key={scKey} className="flex flex-col gap-1">
-                                <span className="text-[9px] font-bold text-slate-500 uppercase tracking-tight">{label}</span>
-                                <div className="flex items-center gap-1">
+                              <div key={r.id} className="flex items-center gap-3 p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+                                <input
+                                  type="checkbox"
+                                  checked={config.enabled}
+                                  onChange={(e) => setMixConfig(prev => ({
+                                    ...prev,
+                                    [r.id]: { ...prev[r.id], enabled: e.target.checked }
+                                  }))}
+                                  className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                                />
+                                <span className={`w-2.5 h-2.5 rounded-full ${colorOb.bg} shrink-0`} />
+                                <div className="flex-1 min-w-0">
+                                  <p className="font-bold truncate text-slate-700">{r.name}</p>
+                                  <p className="text-[10px] text-slate-400 font-mono">Rend: {r.yieldPerBatch.toLocaleString('pt-BR')} L/Lote</p>
+                                </div>
+                                <div className="w-32 flex items-center gap-1">
                                   <input
                                     type="number"
-                                    min="0"
-                                    max="48"
-                                    value={setupTimes[scKey as ScaleType] ?? 0}
-                                    onChange={(e) => {
-                                      const val = Math.max(0, parseInt(e.target.value) || 0);
-                                      setSetupTimes(prev => ({ ...prev, [scKey]: val }));
-                                    }}
-                                    className="w-16 px-2 py-1 text-center bg-slate-50 border border-slate-200 rounded text-xs font-mono font-bold"
+                                    placeholder="Volume"
+                                    disabled={!config.enabled}
+                                    value={config.volume}
+                                    onChange={(e) => setMixConfig(prev => ({
+                                      ...prev,
+                                      [r.id]: { ...prev[r.id], volume: Math.max(0, parseInt(e.target.value) || 0) }
+                                    }))}
+                                    className="w-full px-2 py-1 bg-white border border-slate-200 rounded-lg text-center font-mono text-xs disabled:opacity-40 font-bold"
                                   />
-                                  <span className="text-[10px] text-slate-400">h</span>
+                                  <span className="text-[10px] text-slate-400 font-bold">L</span>
+                                </div>
+                                <div className="w-16">
+                                  <select
+                                    disabled={!config.enabled}
+                                    value={config.priority}
+                                    onChange={(e) => setMixConfig(prev => ({
+                                      ...prev,
+                                      [r.id]: { ...prev[r.id], priority: parseInt(e.target.value) || 1 }
+                                    }))}
+                                    className="w-full px-1.5 py-1 bg-white border border-slate-200 rounded-lg text-center text-xs font-bold text-slate-700 disabled:opacity-40 cursor-pointer"
+                                  >
+                                    {Array.from({ length: recipes.length }, (_, i) => (
+                                      <option key={i + 1} value={i + 1}>
+                                        {i + 1}º
+                                      </option>
+                                    ))}
+                                  </select>
                                 </div>
                               </div>
                             );
                           })}
                         </div>
                       </div>
-                    </div>
-                  </div>
 
-                  <div className="pt-2 border-t border-slate-100 block">
-                    <p className="text-[9px] text-slate-400 font-medium leading-normal">
-                      *O motor PCP do Gantt e do agendador automático respeitam e reservam o equipamento pós-conclusão pelo setup especificado.
-                    </p>
-                  </div>
+                      <div className="lg:col-span-5 flex flex-col justify-between gap-3">
+                        <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2.5">
+                          <div className="flex items-center justify-between">
+                            <label className="text-[10px] font-black text-slate-700 uppercase tracking-wider block">
+                              Numeração de OPs (ERP)
+                            </label>
+                            <span className="text-[9px] text-indigo-600 font-bold bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100 flex items-center gap-1">
+                              <GitBranch size={10} /> Rastreável por Escala
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-1.5 text-xs">
+                            <button
+                              type="button"
+                              onClick={() => setOpNamingMode('auto')}
+                              className={`py-1.5 px-2 rounded-lg text-[10px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                                opNamingMode === 'auto'
+                                  ? 'bg-indigo-600 text-white shadow-2xs'
+                                  : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                              }`}
+                            >
+                              <Settings2 size={11} /> Auto
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setOpNamingMode('prefix')}
+                              className={`py-1.5 px-2 rounded-lg text-[10px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                                opNamingMode === 'prefix'
+                                  ? 'bg-indigo-600 text-white shadow-2xs'
+                                  : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                              }`}
+                            >
+                              <Hash size={11} /> OP Inicial
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setOpNamingMode('custom_list')}
+                              className={`py-1.5 px-2 rounded-lg text-[10px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                                opNamingMode === 'custom_list'
+                                  ? 'bg-indigo-600 text-white shadow-2xs'
+                                  : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                              }`}
+                            >
+                              <ClipboardList size={11} /> Lista ERP
+                            </button>
+                          </div>
+
+                          {opNamingMode === 'prefix' && (
+                            <input
+                              type="text"
+                              value={opPrefixInput}
+                              onChange={(e) => setOpPrefixInput(e.target.value)}
+                              placeholder="Ex: OP-9040 (gerará OP-9040, OP-9041...)"
+                              className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-mono font-bold text-xs text-slate-800"
+                            />
+                          )}
+
+                          {opNamingMode === 'custom_list' && (
+                            <textarea
+                              value={customOpListInput}
+                              onChange={(e) => setCustomOpListInput(e.target.value)}
+                              placeholder="Cole OPs do ERP (uma por linha ou vírgula): OP-1024, OP-1029..."
+                              className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-mono text-[11px] text-slate-800 min-h-14"
+                            />
+                          )}
+                        </div>
+
+                        <div className="flex gap-2">
+                          <button
+                            type="submit"
+                            className="flex-1 flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold py-2.5 rounded-xl transition-colors shadow-sm cursor-pointer"
+                          >
+                            <RefreshCw size={13} /> Sequenciar Mix no Gantt
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleClearAllBatches}
+                            className="flex items-center justify-center gap-1 bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-600 px-3 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                            title="Apagar todos os lotes do cronograma"
+                          >
+                            <Trash2 size={14} /> Limpar
+                          </button>
+                        </div>
+                      </div>
+                    </form>
+                  ) : (
+                    <form onSubmit={handleAutoPlan} className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                      <div className="lg:col-span-7 space-y-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <div className="space-y-1.5">
+                            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest block">Produto / Fórmula</label>
+                            <select
+                              value={plannerRecipeId}
+                              onChange={(e) => setPlannerRecipeId(e.target.value)}
+                              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none"
+                              required
+                            >
+                              {recipes.map(r => (
+                                <option key={r.id} value={r.id}>
+                                  {r.name} ({r.yieldPerBatch?.toLocaleString('pt-BR') || '3.000'}L)
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest block">Meta de Volume</label>
+                            <div className="relative">
+                              <input
+                                type="number"
+                                min="1"
+                                value={targetVolume}
+                                onChange={(e) => setTargetVolume(Math.max(1, parseInt(e.target.value) || 1))}
+                                className="w-full pl-3 pr-10 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-700"
+                                required
+                              />
+                              <span className="absolute right-3 top-2 text-[10px] uppercase font-bold text-slate-400 pointer-events-none">L</span>
+                            </div>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <div className="flex justify-between items-center">
+                              <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest block">Início Campanha</label>
+                              <button
+                                type="button"
+                                onClick={() => setPlannerStart(getTodayDateTimeStr('08:00'))}
+                                className="text-[10px] font-extrabold text-indigo-600 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 px-2 py-0.5 rounded cursor-pointer transition-colors flex items-center gap-1"
+                              >
+                                <Calendar size={10} /> Hoje
+                              </button>
+                            </div>
+                            <input
+                              type="datetime-local"
+                              value={plannerStart}
+                              onChange={(e) => setPlannerStart(e.target.value)}
+                              className="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-semibold text-slate-700"
+                              required
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2.5 bg-indigo-50/40 p-3 rounded-xl border border-indigo-100/60">
+                          <input
+                            type="checkbox"
+                            id="use-lead-time-single"
+                            checked={useLeadTimePlanning}
+                            onChange={(e) => setUseLeadTimePlanning(e.target.checked)}
+                            className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
+                          />
+                          <label htmlFor="use-lead-time-single" className="text-[11px] font-bold text-slate-700 cursor-pointer select-none">
+                            Ajustar início pelo Lead-Time (antecipa inoculação em Erlenmeyer para envasar na data escolhida e restringe ao mês)
+                          </label>
+                        </div>
+                      </div>
+
+                      <div className="lg:col-span-5 flex flex-col justify-between gap-3">
+                        <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2.5">
+                          <div className="flex items-center justify-between">
+                            <label className="text-[10px] font-black text-slate-700 uppercase tracking-wider block">
+                              Numeração de OPs (ERP)
+                            </label>
+                            <span className="text-[9px] text-indigo-600 font-bold bg-indigo-50 px-2 py-0.5 rounded border border-indigo-100 flex items-center gap-1">
+                              <GitBranch size={10} /> Rastreável por Escala
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-1.5 text-xs">
+                            <button
+                              type="button"
+                              onClick={() => setOpNamingMode('auto')}
+                              className={`py-1.5 px-2 rounded-lg text-[10px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                                opNamingMode === 'auto'
+                                  ? 'bg-indigo-600 text-white shadow-2xs'
+                                  : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                              }`}
+                            >
+                              <Settings2 size={11} /> Auto
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setOpNamingMode('prefix')}
+                              className={`py-1.5 px-2 rounded-lg text-[10px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                                opNamingMode === 'prefix'
+                                  ? 'bg-indigo-600 text-white shadow-2xs'
+                                  : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                              }`}
+                            >
+                              <Hash size={11} /> OP Inicial
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setOpNamingMode('custom_list')}
+                              className={`py-1.5 px-2 rounded-lg text-[10px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                                opNamingMode === 'custom_list'
+                                  ? 'bg-indigo-600 text-white shadow-2xs'
+                                  : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                              }`}
+                            >
+                              <ClipboardList size={11} /> Lista ERP
+                            </button>
+                          </div>
+
+                          {opNamingMode === 'prefix' && (
+                            <input
+                              type="text"
+                              value={opPrefixInput}
+                              onChange={(e) => setOpPrefixInput(e.target.value)}
+                              placeholder="Ex: OP-9040 (gerará OP-9040, OP-9041...)"
+                              className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-mono font-bold text-xs text-slate-800"
+                            />
+                          )}
+
+                          {opNamingMode === 'custom_list' && (
+                            <textarea
+                              value={customOpListInput}
+                              onChange={(e) => setCustomOpListInput(e.target.value)}
+                              placeholder="Cole OPs do ERP (uma por linha ou vírgula): OP-1024, OP-1029..."
+                              className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-mono text-[11px] text-slate-800 min-h-14"
+                            />
+                          )}
+                        </div>
+
+                        <div className="flex gap-2">
+                          <button
+                            type="submit"
+                            className="flex-1 flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold py-2.5 rounded-xl transition-colors shadow-sm cursor-pointer"
+                          >
+                            <RefreshCw size={13} /> Gerar Planejamento no Gantt
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleClearAllBatches}
+                            className="flex items-center justify-center gap-1 bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-600 px-3 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                            title="Apagar todos os lotes do cronograma"
+                          >
+                            <Trash2 size={14} /> Limpar
+                          </button>
+                        </div>
+                      </div>
+                    </form>
+                  )}
                 </div>
-
-                {/* INDUSTRIAL ASSETS & NOMENCLATURE MANAGER FOR MULTI-CLIENT PLANTS */}
-                <IndustrialAssetsManager
-                  assets={customAssets}
-                  scaleCounts={scaleCounts}
-                  onUpdateAsset={handleUpdateAsset}
-                  onAddAsset={handleAddAsset}
-                  onDeleteAsset={handleDeleteAsset}
-                  onResetAssets={handleResetAssets}
-                  customScalesList={customScalesList}
-                  onUpdateCustomScales={setCustomScalesList}
-                  customScaleLabels={customScaleLabels}
-                  onUpdateCustomScaleLabels={setCustomScaleLabels}
-                  onDeleteScaleAssets={(scale) => setCustomAssets(prev => prev.filter(a => a.scaleType !== scale))}
-                  tintedGlass={tintedGlass}
-                />
-
-              </div>
               )}
 
               {/* FINITE PLANNING ERROR LOG MESSAGES */}
@@ -2339,10 +2204,258 @@ export default function BacterialGanttModule() {
         </div>
       </main>
 
-      {/* FOOTER */}
-      <footer className="bg-white border-t border-slate-200 py-4 px-4 text-center text-[11px] font-medium text-slate-400 shrink-0" id="global-footer">
-        © 2026 Aptis Sequenciador • Planejamento e Controle de Produção de Lotes de Multiplicação Bacteriana • Aptis Industrial Suite
-      </footer>
+      {/* SLIDE-OVER PLANT CONFIGURATION DRAWER (TURNOS, SETUP/CIP & MAPEAMENTO DE ATIVOS) */}
+      {showPlantConfigDrawer && typeof document !== 'undefined' && createPortal(
+        <div className={`bacterial-gantt-portal ${tintedGlass ? 'aptis-mode-dark' : 'aptis-mode-light'}`}>
+          <div className="fixed inset-0 z-[9995] bg-slate-950/65 backdrop-blur-xs flex justify-end font-sans">
+            <div
+              className="fixed inset-0"
+              onClick={() => setShowPlantConfigDrawer(false)}
+            />
+            <div className="relative z-10 bg-white w-full max-w-3xl h-full shadow-2xl border-l border-slate-200 flex flex-col overflow-hidden">
+              {/* Drawer Header */}
+              <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between shrink-0">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-sm">
+                    <Settings2 size={18} />
+                  </div>
+                  <div>
+                    <h3 className="font-extrabold text-slate-800 text-sm uppercase tracking-wider">
+                      Configuração Industrial da Planta (PCP)
+                    </h3>
+                    <p className="text-[11px] text-slate-500 font-medium">
+                      Escalas de turnos, tempos de Setup/CIP pós-lote e ativos físicos da unidade
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowPlantConfigDrawer(false)}
+                  className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              {/* Drawer Sub-Tabs */}
+              <div className="px-6 py-3 border-b border-slate-200 bg-slate-50/50 flex flex-wrap gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setPlantDrawerTab('shifts')}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                    plantDrawerTab === 'shifts'
+                      ? 'bg-indigo-600 text-white shadow-sm'
+                      : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <Clock size={14} /> Turnos Operacionais ({shiftConfig.shifts.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPlantDrawerTab('setup')}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                    plantDrawerTab === 'setup'
+                      ? 'bg-indigo-600 text-white shadow-sm'
+                      : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <Sliders size={14} /> Setup & CIP Pós-Lote
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPlantDrawerTab('assets')}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                    plantDrawerTab === 'assets'
+                      ? 'bg-indigo-600 text-white shadow-sm'
+                      : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <Database size={14} /> Ativos & Escalas ({customAssets.length})
+                </button>
+              </div>
+
+              {/* Drawer Body */}
+              <div className="p-6 overflow-y-auto flex-1 space-y-5">
+                {plantDrawerTab === 'shifts' && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h4 className="font-bold text-slate-800 text-xs uppercase tracking-wider">Janelas de Turnos Ativos</h4>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          Biorreatores operam 24/7 continuamente; inoculação inicial e envase respeitam os turnos abaixo.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleAddShift}
+                        className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
+                      >
+                        + Novo Turno
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {shiftConfig.shifts.map((sh) => (
+                        <div key={sh.id} className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <input
+                              type="text"
+                              value={sh.name}
+                              onChange={(e) => handleUpdateShift(sh.id, { name: e.target.value })}
+                              className="px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs font-bold text-slate-800 focus:outline-none flex-1"
+                              placeholder="Nome do turno..."
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteShift(sh.id)}
+                              className="text-rose-600 hover:text-rose-700 p-1.5 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
+                              title="Excluir turno"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <div className="space-y-1">
+                              <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Entrada</label>
+                              <select
+                                value={sh.startHour}
+                                onChange={(e) => handleUpdateShift(sh.id, { startHour: e.target.value })}
+                                className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono font-bold text-slate-700"
+                              >
+                                {Array.from({ length: 24 }, (_, i) => {
+                                  const h = String(i).padStart(2, '0') + ':00';
+                                  return <option key={h} value={h}>{h} hs</option>;
+                                })}
+                              </select>
+                            </div>
+                            <div className="space-y-1">
+                              <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Saída</label>
+                              <select
+                                value={sh.endHour}
+                                onChange={(e) => handleUpdateShift(sh.id, { endHour: e.target.value })}
+                                className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono font-bold text-slate-700"
+                              >
+                                {Array.from({ length: 24 }, (_, i) => {
+                                  const h = String(i).padStart(2, '0') + ':00';
+                                  return <option key={h} value={h}>{h} hs</option>;
+                                })}
+                              </select>
+                            </div>
+                          </div>
+
+                          <div className="space-y-1">
+                            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Dias Operacionais</label>
+                            <div className="flex gap-1">
+                              {[
+                                { index: 1, label: 'Seg' },
+                                { index: 2, label: 'Ter' },
+                                { index: 3, label: 'Qua' },
+                                { index: 4, label: 'Qui' },
+                                { index: 5, label: 'Sex' },
+                                { index: 6, label: 'Sáb' },
+                                { index: 0, label: 'Dom' }
+                              ].map((d, dIdx) => {
+                                const isActive = sh.workDays.includes(d.index);
+                                return (
+                                  <button
+                                    key={dIdx}
+                                    type="button"
+                                    onClick={() => {
+                                      const list = sh.workDays.includes(d.index)
+                                        ? sh.workDays.filter(i => i !== d.index)
+                                        : [...sh.workDays, d.index];
+                                      handleUpdateShift(sh.id, { workDays: list.sort() });
+                                    }}
+                                    className={`flex-1 text-[10px] py-1.5 font-bold rounded-lg border transition-all cursor-pointer ${
+                                      isActive
+                                        ? 'bg-indigo-600 border-indigo-600 text-white shadow-2xs'
+                                        : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-400'
+                                    }`}
+                                  >
+                                    {d.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {plantDrawerTab === 'setup' && (
+                  <div className="space-y-4">
+                    <div>
+                      <h4 className="font-bold text-slate-800 text-xs uppercase tracking-wider">Reserva de Limpeza / Esterilização (CIP / SIP)</h4>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Horas bloqueadas automaticamente em cada vaso logo após a conclusão de uma etapa antes de liberar o ativo para o próximo lote.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                      {Array.from(new Set([...Object.keys(setupTimes), ...customScalesList])).map((scKey) => {
+                        const label = scKey === '3000_5000L' ? 'Tanques 3kL / 5kL' : scKey === 'Envase' ? 'Linhas de Envase' : `Escala ${scKey}`;
+                        return (
+                          <div key={scKey} className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-2">
+                            <span className="text-[10px] font-extrabold text-slate-600 uppercase tracking-wider block">{label}</span>
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="number"
+                                min="0"
+                                max="72"
+                                value={setupTimes[scKey as ScaleType] ?? 0}
+                                onChange={(e) => {
+                                  const val = Math.max(0, parseInt(e.target.value) || 0);
+                                  setSetupTimes(prev => ({ ...prev, [scKey]: val }));
+                                }}
+                                className="w-20 px-3 py-1.5 text-center bg-white border border-slate-200 rounded-xl text-sm font-mono font-extrabold text-slate-800"
+                              />
+                              <span className="text-xs font-bold text-slate-500">horas</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {plantDrawerTab === 'assets' && (
+                  <IndustrialAssetsManager
+                    assets={customAssets}
+                    scaleCounts={scaleCounts}
+                    onUpdateAsset={handleUpdateAsset}
+                    onAddAsset={handleAddAsset}
+                    onDeleteAsset={handleDeleteAsset}
+                    onResetAssets={handleResetAssets}
+                    customScalesList={customScalesList}
+                    onUpdateCustomScales={setCustomScalesList}
+                    customScaleLabels={customScaleLabels}
+                    onUpdateCustomScaleLabels={setCustomScaleLabels}
+                    onDeleteScaleAssets={(scale) => setCustomAssets(prev => prev.filter(a => a.scaleType !== scale))}
+                    tintedGlass={tintedGlass}
+                  />
+                )}
+              </div>
+
+              {/* Drawer Footer */}
+              <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex items-center justify-between shrink-0">
+                <span className="text-[11px] text-slate-500 font-medium">
+                  Alterações salvas e sincronizadas automaticamente na nuvem.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowPlantConfigDrawer(false)}
+                  className="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition-all cursor-pointer shadow-sm"
+                >
+                  Concluir
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
 
       {showAnalyseModal && typeof document !== 'undefined' && createPortal(
         <div className={`bacterial-gantt-portal ${tintedGlass ? 'aptis-mode-dark' : 'aptis-mode-light'}`}>
@@ -2403,8 +2516,8 @@ export default function BacterialGanttModule() {
                   </div>
                 ) : !hasRunAnalysis ? (
                   <div className="py-12 flex flex-col items-center justify-center text-center space-y-4">
-                    <div className="w-16 h-16 bg-indigo-50 border border-indigo-100 text-indigo-600 rounded-2xl flex items-center justify-center text-3xl shadow-2xs animate-bounce">
-                      ⚡
+                    <div className="w-16 h-16 bg-indigo-50 border border-indigo-100 text-indigo-600 rounded-2xl flex items-center justify-center shadow-2xs">
+                      <Zap size={28} />
                     </div>
                     <div className="space-y-1.5 max-w-md">
                       <h4 className="font-extrabold text-slate-800 text-sm uppercase tracking-wider">Pronto para Iniciar a Varredura</h4>
@@ -2470,21 +2583,21 @@ export default function BacterialGanttModule() {
                             >
                               <div className="space-y-3 flex-1">
                                 <div className="flex items-center gap-2">
-                                  <span className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full ${
+                                  <span className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full flex items-center gap-1 ${
                                     idx === 0
                                       ? 'bg-indigo-600 text-white'
                                       : 'bg-slate-200 text-slate-600'
                                   }`}>
-                                    {idx === 0 ? '🏆 Opção Ideal' : `${idx + 1}ª Sugestão`}
+                                    {idx === 0 ? <><Award size={10} /> Opção Ideal</> : `${idx + 1}ª Sugestão`}
                                   </span>
 
                                   {sug.requiresBypass ? (
-                                    <span className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 flex items-center gap-0.5">
-                                      ⚠️ Horas Extras ({sug.errorsCount})
+                                    <span className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 flex items-center gap-1">
+                                      <AlertTriangle size={10} /> Horas Extras ({sug.errorsCount})
                                     </span>
                                   ) : (
-                                    <span className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                                      ✅ Turno Padrão
+                                    <span className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 flex items-center gap-1">
+                                      <CheckCircle2 size={10} /> Turno Padrão
                                     </span>
                                   )}
                                 </div>

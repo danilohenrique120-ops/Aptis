@@ -7,7 +7,8 @@
 import React, { useState, useEffect } from 'react';
 import { Preventative, getAssetsPool, normalizeAssetId, Asset } from '../types';
 import { formatFullDate } from '../utils/timeline';
-import { ShieldX, Trash2 } from 'lucide-react';
+import { ShieldX, Trash2, Calendar } from 'lucide-react';
+import { useSequenciadorFeedback } from './PremiumFeedback';
 
 interface PreventativeFormProps {
   preventatives: Preventative[];
@@ -18,6 +19,7 @@ interface PreventativeFormProps {
 }
 
 export default function PreventativeForm({ preventatives, onAddPreventative, onDeletePreventative, envaseLinesCount, customAssets }: PreventativeFormProps) {
+  const { notify, confirmAction } = useSequenciadorFeedback();
   const assetsList = customAssets && customAssets.length > 0 ? customAssets : getAssetsPool(envaseLinesCount);
   // Helper to get today's date formatted as YYYY-MM-DD
   const getTodayDateStr = (daysToAdd = 0) => {
@@ -84,6 +86,7 @@ export default function PreventativeForm({ preventatives, onAddPreventative, onD
 
     onAddPreventative(newPreventative);
     setSuccessMsg('Bloqueio de Preventiva adicionado ao cronograma.');
+    notify('Bloqueio preventivo registrado no cronograma.', 'success');
     
     // Reset to defaults
     setDescription('MANUTENÇÃO PREVENTIVA');
@@ -142,10 +145,10 @@ export default function PreventativeForm({ preventatives, onAddPreventative, onD
                   <button
                     type="button"
                     onClick={() => setStartDate(getTodayDateStr(0))}
-                    className="text-[10px] font-extrabold text-indigo-600 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 px-2 py-0.5 rounded cursor-pointer transition-colors"
+                    className="text-[10px] font-extrabold text-indigo-600 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 px-2 py-0.5 rounded cursor-pointer transition-colors flex items-center gap-1"
                     title="Usar data de hoje"
                   >
-                    📅 Hoje
+                    <Calendar size={10} /> Hoje
                   </button>
                 </div>
                 <input
@@ -177,10 +180,10 @@ export default function PreventativeForm({ preventatives, onAddPreventative, onD
                   <button
                     type="button"
                     onClick={() => setEndDate(getTodayDateStr(0))}
-                    className="text-[10px] font-extrabold text-indigo-600 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 px-2 py-0.5 rounded cursor-pointer transition-colors"
+                    className="text-[10px] font-extrabold text-indigo-600 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 px-2 py-0.5 rounded cursor-pointer transition-colors flex items-center gap-1"
                     title="Usar data de hoje"
                   >
-                    📅 Hoje
+                    <Calendar size={10} /> Hoje
                   </button>
                 </div>
                 <input
@@ -257,7 +260,18 @@ export default function PreventativeForm({ preventatives, onAddPreventative, onD
                     </div>
 
                     <button
-                      onClick={() => onDeletePreventative(prev.id)}
+                      onClick={async () => {
+                        const confirmed = await confirmAction({
+                          title: 'Liberar Equipamento',
+                          description: `Deseja remover o bloqueio "${prev.description}" do ativo ${associatedAsset?.name || prev.assetId}?`,
+                          confirmLabel: 'Liberar Ativo',
+                          variant: 'warning'
+                        });
+                        if (confirmed) {
+                          onDeletePreventative(prev.id);
+                          notify('Bloqueio preventivo removido.', 'info');
+                        }
+                      }}
                       className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-md transition-colors cursor-pointer"
                       title="Apagar bloqueio"
                     >

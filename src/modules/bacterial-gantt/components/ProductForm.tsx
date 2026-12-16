@@ -7,7 +7,8 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ProductRecipe, StepDefinition, ScaleType, COLOR_OPTIONS, Asset } from '../types';
-import { Plus, Trash2, ArrowUp, ArrowDown, Edit3, Check } from 'lucide-react';
+import { Plus, Trash2, ArrowUp, ArrowDown, Edit3, Check, FlaskConical, Flag } from 'lucide-react';
+import { useSequenciadorFeedback } from './PremiumFeedback';
 
 interface ProductFormProps {
   recipes: ProductRecipe[];
@@ -39,6 +40,7 @@ export default function ProductForm({
   onUpdateCustomScales,
   tintedGlass = true
 }: ProductFormProps) {
+  const { notify, confirmAction } = useSequenciadorFeedback();
   const [localCustomScales, setLocalCustomScales] = useState<string[]>([]);
   const effectiveCustomScales = onUpdateCustomScales ? customScales : localCustomScales;
 
@@ -217,6 +219,7 @@ export default function ProductForm({
       chargeDischargeTimeHours,
       batchVolume
     });
+    notify(`Receita "${name.trim()}" salva com sucesso.`, 'success');
 
     setEditingId(null);
     setName('');
@@ -307,7 +310,7 @@ export default function ProductForm({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-200/80 pb-2 gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs font-extrabold uppercase text-slate-800 tracking-wider flex items-center gap-1.5">
-                    🧪 Volume de Rendimento Acabado por Lote (L)
+                    <FlaskConical size={14} className="text-indigo-500" /> Volume de Rendimento Acabado por Lote (L)
                   </span>
                   {(() => {
                     const activeFinalIdx = finalStepIndex ?? (steps.length > 0 ? steps.length - 1 : 0);
@@ -315,7 +318,7 @@ export default function ProductForm({
                     const displayStepName = finalStepName === '3000_5000L' ? 'Tanques 3kL / 5kL' : finalStepName === 'Envase' ? 'Linha de Envase' : finalStepName === '3000L' ? 'Tanque 3.000L' : finalStepName === '5000L' ? 'Tanque 5.000L' : finalStepName;
                     return (
                       <span className="text-[10px] font-black text-emerald-800 bg-emerald-100/90 px-2.5 py-0.5 rounded-md border border-emerald-300 flex items-center gap-1 shadow-2xs">
-                        🏁 Etapa Final: {displayStepName}
+                        <Flag size={10} /> Etapa Final: {displayStepName}
                       </span>
                     );
                   })()}
@@ -471,7 +474,7 @@ export default function ProductForm({
                               }`}
                               title="Marcar esta etapa como a etapa final que conclui o lote e computa o volume total produzido"
                             >
-                              🏁 {isFinalStep ? 'Etapa Conclusiva (Volume Final)' : 'Marcar como Final'}
+                              <Flag size={11} /> {isFinalStep ? 'Etapa Conclusiva (Volume Final)' : 'Marcar como Final'}
                             </button>
                           );
                         })()}
@@ -595,7 +598,18 @@ export default function ProductForm({
                     </button>
                     {recipes.length > 1 && (
                       <button
-                        onClick={() => onDeleteRecipe(recipe.id)}
+                        onClick={async () => {
+                          const confirmed = await confirmAction({
+                            title: 'Excluir Fórmula / Receita',
+                            description: `Deseja excluir a receita "${recipe.name}"? Os lotes vinculados a esta receita também serão removidos do cronograma.`,
+                            confirmLabel: 'Excluir Receita',
+                            variant: 'danger'
+                          });
+                          if (confirmed) {
+                            onDeleteRecipe(recipe.id);
+                            notify(`Receita "${recipe.name}" excluída.`, 'info');
+                          }
+                        }}
                         className="flex items-center gap-1.5 px-3 py-1.5 border border-rose-100 text-rose-600 bg-white hover:bg-rose-50 rounded-md font-medium transition-colors cursor-pointer"
                       >
                         <Trash2 size={12} /> Apagar

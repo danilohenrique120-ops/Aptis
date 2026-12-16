@@ -20,8 +20,38 @@ import {
   getEffectiveSetupHours,
   areScalesCompatible
 } from '../utils/timeline';
-import { ChevronLeft, ChevronRight, Calendar, AlertTriangle, Trash2, Sliders, Info, Eye, Edit3, Check, Sparkles, Clock, X, BarChart3, Search } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+  Calendar,
+  AlertTriangle,
+  Trash2,
+  Sliders,
+  Info,
+  Eye,
+  Edit3,
+  Check,
+  Sparkles,
+  Clock,
+  X,
+  BarChart3,
+  Search,
+  Maximize2,
+  Minimize2,
+  Lock,
+  Ban,
+  Link2,
+  Timer,
+  ArrowLeftRight,
+  Biohazard,
+  MapPin,
+  Layers,
+  Activity,
+  Hand
+} from 'lucide-react';
 import { getSafeStorage, setSafeStorage } from '../utils/storage';
+import { useSequenciadorFeedback } from './PremiumFeedback';
 
 export function isAssetMatch(targetAssetId: string, rowAssetId: string, envaseCount: number): boolean {
   if (!targetAssetId || !rowAssetId) return false;
@@ -68,6 +98,31 @@ function GanttTimeline({
   customScaleLabels,
   tintedGlass = true
 }: GanttTimelineProps) {
+  const { notify, confirmAction } = useSequenciadorFeedback();
+
+  // Fullscreen Control Room Mode
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+
+  // Instant Rich Hover Card + Cascade Route Highlight state
+  const [hoveredStepInfo, setHoveredStepInfo] = useState<{
+    batch: Batch;
+    step: ScheduledStep;
+    stepIndex: number;
+    recipe?: ProductRecipe;
+    asset: Asset;
+    setupHours: number;
+    isConflict: boolean;
+    clientX: number;
+    clientY: number;
+  } | null>(null);
+
+  // Drag-to-Scroll (Horizontal Panning) refs & state
+  const isDraggingCanvasRef = useRef<boolean>(false);
+  const dragStartXRef = useRef<number>(0);
+  const dragStartScrollLeftRef = useRef<number>(0);
+  const didDragRef = useRef<boolean>(false);
+  const [isGrabbing, setIsGrabbing] = useState<boolean>(false);
+
   const [visibleScales, setVisibleScales] = useState<Record<ScaleType, boolean>>(() => {
     const saved = getSafeStorage('pcp_gantt_visible_scales');
     if (saved) {
@@ -401,7 +456,7 @@ function GanttTimeline({
   const handleApplyContamination = () => {
     if (!selectedBlock || !selectedBlock.batch || selectedBlock.stepIndex === undefined || !deviationReason) return;
     if (!deviationNotes.trim()) {
-      alert('Por favor, insira as observações sobre a contaminação.');
+      notify('Por favor, insira as observações técnicas sobre a contaminação.', 'warning', 'Observação obrigatória');
       return;
     }
 
@@ -439,13 +494,13 @@ function GanttTimeline({
     onUpdateBatches(updatedBatches);
     onAddDeviationLog(newLog);
     setSelectedBlock(null);
-    alert(`Contaminação declarada com sucesso para o lote ${batch.lotNumber}. Os reatores posteriores foram liberados.`);
+    notify(`Contaminação declarada para o lote ${batch.lotNumber}. Os reatores posteriores foram liberados.`, 'warning', 'Contaminação registrada');
   };
 
   const handleApplyDelay = () => {
     if (!selectedBlock || !selectedBlock.batch || selectedBlock.stepIndex === undefined || !deviationReason) return;
     if (!deviationNotes.trim()) {
-      alert('Por favor, insira as notas explicativas sobre o atraso.');
+      notify('Por favor, insira as notas explicativas sobre o atraso.', 'warning', 'Justificativa obrigatória');
       return;
     }
 
@@ -459,7 +514,7 @@ function GanttTimeline({
     
     const diffMs = newStart.getTime() - originalStart.getTime();
     if (diffMs === 0) {
-      alert('Nenhuma alteração de horário foi informada.');
+      notify('Nenhuma alteração de horário foi informada.', 'info', 'Sem deslocamento');
       return;
     }
 
@@ -501,13 +556,13 @@ function GanttTimeline({
     onUpdateBatches(updatedBatches);
     onAddDeviationLog(newLog);
     setSelectedBlock(null);
-    alert(`Horário recalibrado para o lote ${batch.lotNumber} com efeito cascata de ${diffHours.toFixed(1)}h.`);
+    notify(`Horário recalibrado para o lote ${batch.lotNumber} com efeito cascata de ${diffHours >= 0 ? '+' : ''}${diffHours.toFixed(1)}h.`, 'success', 'Cascata recalibrada');
   };
 
   const handleApplyRouteSwap = () => {
     if (!selectedBlock || !selectedBlock.batch || selectedBlock.stepIndex === undefined || !deviationReason || !swapAssetId) return;
     if (!deviationNotes.trim()) {
-      alert('Por favor, insira as observações sobre a alteração de rota.');
+      notify('Por favor, insira as observações sobre a alteração de rota.', 'warning', 'Justificativa obrigatória');
       return;
     }
 
@@ -518,7 +573,7 @@ function GanttTimeline({
 
     const currentAssetId = normalizeAssetId(step.assetId, envaseLinesCount);
     if (currentAssetId === swapAssetId) {
-      alert('Nenhum reator novo foi selecionado.');
+      notify('Selecione um equipamento diferente do atual para realizar a troca.', 'info', 'Mesmo equipamento');
       return;
     }
 
@@ -553,7 +608,7 @@ function GanttTimeline({
     onUpdateBatches(updatedBatches);
     onAddDeviationLog(newLog);
     setSelectedBlock(null);
-    alert(`Troca de reator concluída com sucesso para o estágio ${step.scaleType}.`);
+    notify(`Troca de equipamento concluída para ${targetAsset?.name || swapAssetId} no estágio ${step.scaleType}.`, 'success', 'Rota atualizada');
   };
 
   // Scrolling reference
@@ -977,19 +1032,169 @@ function GanttTimeline({
   const totalMonthVolumeAll = productVolumeSummary.reduce((sum, p) => sum + p.monthVolumeLiters, 0);
   const totalUnfeasibleVolumeAll = productVolumeSummary.reduce((sum, p) => sum + p.unfeasibleVolumeLiters, 0);
 
-  return (
-    <div className="space-y-4" id="gantt-root">
+  // Escape key exits Fullscreen Control Room Mode when no modal is open
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !selectedBlock && !quickScheduleData && !showCropSeasonsModal) {
+        setIsFullscreen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isFullscreen, selectedBlock, quickScheduleData, showCropSeasonsModal]);
+
+  // Clear hover card when opening modals or scrolling
+  useEffect(() => {
+    if (selectedBlock || quickScheduleData || showCropSeasonsModal) {
+      setHoveredStepInfo(null);
+    }
+  }, [selectedBlock, quickScheduleData, showCropSeasonsModal]);
+
+  // Real Period Utilization % per Asset and Scale Groups (Pillar 4)
+  const assetUtilizationMap = React.useMemo(() => {
+    const map: Record<string, number> = {};
+    const tStartMs = timelineStart.getTime();
+    const tEndMs = timelineEnd.getTime();
+    const totalWindowHours = Math.max(1, (tEndMs - tStartMs) / 3600000);
+
+    fullAssetsList.forEach(asset => {
+      const normId = normalizeAssetId(asset.id, envaseLinesCount);
+      const intervals: [number, number][] = [];
+
+      batches.forEach(b => {
+        b.steps.forEach((st, stIdx) => {
+          if (b.isContaminated && stIdx === b.contaminatedStepIndex) return;
+          if (normalizeAssetId(st.assetId, envaseLinesCount) !== normId) return;
+          const s = new Date(st.startDateTime).getTime();
+          const setupHrs = getEffectiveSetupHours(setupTimes, st.scaleType);
+          const e = new Date(st.endDateTime).getTime() + setupHrs * 3600000;
+          const cs = Math.max(tStartMs, s);
+          const ce = Math.min(tEndMs, e);
+          if (ce > cs) intervals.push([cs, ce]);
+        });
+      });
+
+      preventatives.forEach(p => {
+        if (normalizeAssetId(p.assetId, envaseLinesCount) !== normId) return;
+        const s = new Date(p.startDateTime).getTime();
+        const e = new Date(p.endDateTime).getTime();
+        const cs = Math.max(tStartMs, s);
+        const ce = Math.min(tEndMs, e);
+        if (ce > cs) intervals.push([cs, ce]);
+      });
+
+      if (intervals.length === 0) {
+        map[asset.id] = 0;
+        return;
+      }
+
+      // Merge overlapping intervals so collisions aren't double-counted > 100%
+      intervals.sort((a, b) => a[0] - b[0]);
+      let busyMs = 0;
+      let [curS, curE] = intervals[0];
+      for (let i = 1; i < intervals.length; i++) {
+        const [nS, nE] = intervals[i];
+        if (nS <= curE) {
+          curE = Math.max(curE, nE);
+        } else {
+          busyMs += curE - curS;
+          curS = nS;
+          curE = nE;
+        }
+      }
+      busyMs += curE - curS;
+
+      const pct = Math.min(100, Math.max(0, Math.round((busyMs / 3600000 / totalWindowHours) * 100)));
+      map[asset.id] = pct;
+    });
+
+    return map;
+  }, [fullAssetsList, batches, preventatives, setupTimes, timelineStart, timelineEnd, envaseLinesCount]);
+
+  const scaleGroups = React.useMemo(() => {
+    const groupsMap = new Map<ScaleType, Asset[]>();
+    fullAssetsList.forEach(a => {
+      const existing = groupsMap.get(a.scaleType) || [];
+      existing.push(a);
+      groupsMap.set(a.scaleType, existing);
+    });
+
+    return Array.from(groupsMap.entries()).map(([scaleType, assets]) => {
+      const customLabel = customScaleLabels?.[scaleType];
+      const label = customLabel || (
+        scaleType === '3000_5000L' ? 'Tanques 3.000L / 5.000L' :
+        scaleType === 'Envase' ? 'Linhas de Envase' :
+        scaleType === 'Erlenmeyer' ? 'Inóculo — Erlenmeyer' :
+        scaleType === 'Balão' ? 'Inóculo — Balões' :
+        `Biorreatores ${scaleType}`
+      );
+      const sumUtil = assets.reduce((acc, a) => acc + (assetUtilizationMap[a.id] || 0), 0);
+      const avgUtilization = assets.length > 0 ? Math.round(sumUtil / assets.length) : 0;
+      const isExpanded = visibleScales[scaleType] !== false;
+      return {
+        scaleType,
+        label,
+        assets,
+        avgUtilization,
+        isExpanded
+      };
+    });
+  }, [fullAssetsList, customScaleLabels, assetUtilizationMap, visibleScales]);
+
+  // Drag-to-Scroll handlers on timeline scroller
+  const handleCanvasMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement;
+    if (target.closest('button, input, select, textarea, a')) return;
+    if (!timelineContentRef.current) return;
+
+    isDraggingCanvasRef.current = true;
+    didDragRef.current = false;
+    dragStartXRef.current = e.clientX;
+    dragStartScrollLeftRef.current = timelineContentRef.current.scrollLeft;
+  };
+
+  const handleCanvasMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!isDraggingCanvasRef.current || !timelineContentRef.current) return;
+    const dx = e.clientX - dragStartXRef.current;
+    if (Math.abs(dx) > 5) {
+      if (!didDragRef.current) {
+        didDragRef.current = true;
+        setIsGrabbing(true);
+        setHoveredStepInfo(null);
+      }
+      timelineContentRef.current.scrollLeft = dragStartScrollLeftRef.current - dx;
+    }
+  };
+
+  const handleCanvasMouseUpOrLeave = () => {
+    if (isDraggingCanvasRef.current) {
+      isDraggingCanvasRef.current = false;
+      setIsGrabbing(false);
+    }
+  };
+
+  const ganttWorkspaceJsx = (
+    <div className="space-y-3" id="gantt-root">
       {/* Control bar / header */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between lg:justify-start gap-4">
-          <div className="flex items-center gap-3">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white px-4 py-3.5 rounded-xl border border-slate-200 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between lg:justify-start gap-3">
+          <div className="flex items-center gap-2.5">
             <div className="bg-indigo-600 text-white rounded-lg p-2 shrink-0 shadow-xs">
-              <Calendar size={20} />
+              <Calendar size={18} />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-slate-800 uppercase tracking-widest">Cronograma de Produção Avançado</h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-xs sm:text-sm font-bold text-slate-800 uppercase tracking-widest">Cronograma Industrial APS</h2>
+                {isFullscreen && (
+                  <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-cyan-500/20 text-cyan-400 border border-cyan-500/30">
+                    Sala de Controle
+                  </span>
+                )}
+              </div>
               <p className="text-[11px] font-mono font-bold text-slate-400">
-                Período: {formatShortDate(timelineStart.toISOString())} a {formatShortDate(timelineEnd.toISOString())}
+                Janela: {formatShortDate(timelineStart.toISOString())} a {formatShortDate(timelineEnd.toISOString())}
               </p>
             </div>
           </div>
@@ -999,32 +1204,32 @@ function GanttTimeline({
             <button
               type="button"
               onClick={() => handleSwitchViewMode('days')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-black rounded-lg transition-all cursor-pointer ${
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-black rounded-lg transition-all cursor-pointer ${
                 viewMode === 'days'
-                  ? 'bg-slate-900 text-white shadow-xs'
-                  : 'text-slate-600 hover:bg-slate-200'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-200/70'
               }`}
             >
-              <Info size={13} className={viewMode === 'days' ? 'text-indigo-400' : ''} />
+              <Info size={13} className={viewMode === 'days' ? 'text-indigo-200' : ''} />
               Vista Diária
             </button>
             <button
               type="button"
               onClick={() => handleSwitchViewMode('weeks')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-black rounded-lg transition-all cursor-pointer ${
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-black rounded-lg transition-all cursor-pointer ${
                 viewMode === 'weeks'
-                  ? 'bg-slate-900 text-white shadow-xs'
-                  : 'text-slate-600 hover:bg-slate-200'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-200/70'
               }`}
             >
-              <Calendar size={13} className={viewMode === 'weeks' ? 'text-indigo-400' : ''} />
+              <Calendar size={13} className={viewMode === 'weeks' ? 'text-indigo-200' : ''} />
               Vista Semanal
             </button>
           </div>
         </div>
 
         {/* Navigation panel */}
-        <div className="flex flex-wrap items-center gap-3 justify-end">
+        <div className="flex flex-wrap items-center gap-2.5 justify-end">
           {/* SEARCH BAR (Excel-like Localizador de Lote / OP) */}
           <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0 shadow-2xs">
             <div className="relative flex items-center">
@@ -1040,8 +1245,8 @@ function GanttTimeline({
                     else handleJumpToMatch(currentMatchIndex + 1);
                   }
                 }}
-                placeholder="Pesquisar OP, Lote, Produto (ex: OP-1024)..."
-                className="pl-8 pr-7 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500 w-44 sm:w-60"
+                placeholder="Pesquisar OP, Lote, Produto..."
+                className="pl-8 pr-7 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500 w-44 sm:w-56"
               />
               {searchInput && (
                 <button
@@ -1097,7 +1302,9 @@ function GanttTimeline({
                               </span>
                             </div>
                             <p className="text-[10px] text-slate-600 truncate font-semibold mt-0.5">{res.recipeName}</p>
-                            <p className="text-[9px] text-slate-400 font-mono mt-0.5">📅 {stepStartFormatted}</p>
+                            <p className="text-[9px] text-slate-400 font-mono mt-0.5 flex items-center gap-1">
+                              <Calendar size={10} /> {stepStartFormatted}
+                            </p>
                           </div>
                         </button>
                       );
@@ -1146,15 +1353,15 @@ function GanttTimeline({
           </div>
 
           {/* Zoom controls */}
-          <div className="flex items-center gap-1 border-r border-slate-200 pr-3 mr-1">
-            <span className="text-[10px] font-black text-slate-400 uppercase mr-1">Zoom:</span>
+          <div className="flex items-center gap-1 border-r border-slate-200 pr-2.5">
+            <span className="text-[10px] font-black text-slate-400 uppercase mr-0.5">Zoom:</span>
             <button
               type="button"
               onClick={() => setZoomLevel(prev => Math.max(30, prev - 20))}
               className="px-2 py-1 bg-slate-50 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded text-xs font-bold transition-all cursor-pointer"
               title="Diminuir Zoom"
             >
-              - Zoom
+              -
             </button>
             <button
               type="button"
@@ -1162,14 +1369,14 @@ function GanttTimeline({
               className="px-2 py-1 bg-slate-50 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded text-xs font-bold transition-all cursor-pointer"
               title="Aumentar Zoom"
             >
-              + Zoom
+              +
             </button>
           </div>
 
           <div className="flex items-center gap-1">
             <button
               onClick={() => navigateTimeline('prev')}
-              className="p-2 bg-white border border-slate-200 hover:border-slate-400 text-slate-700 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer flex items-center justify-center shadow-2xs"
+              className="p-1.5 bg-white border border-slate-200 hover:border-slate-400 text-slate-700 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer flex items-center justify-center shadow-2xs"
               title={viewMode === 'weeks' ? "Voltar 2 semanas" : "Voltar 1 semana"}
             >
               <ChevronLeft size={15} />
@@ -1177,15 +1384,16 @@ function GanttTimeline({
             
             <button
               onClick={handleScrollToToday}
-              className="px-3 py-2 bg-slate-50 hover:bg-slate-200 text-slate-700 border border-slate-200 hover:border-slate-400 rounded-lg text-xs font-bold font-mono transition-all cursor-pointer flex items-center gap-1 shadow-2xs"
+              className="px-2.5 py-1.5 bg-slate-50 hover:bg-slate-200 text-slate-700 border border-slate-200 hover:border-slate-400 rounded-lg text-xs font-bold font-mono transition-all cursor-pointer flex items-center gap-1.5 shadow-2xs"
               title="Ir para a data e hora atual no calendário"
             >
-              📍 Hoje ({String(now.getDate()).padStart(2, '0')}/{String(now.getMonth() + 1).padStart(2, '0')})
+              <MapPin size={12} className="text-indigo-500" />
+              Hoje ({String(now.getDate()).padStart(2, '0')}/{String(now.getMonth() + 1).padStart(2, '0')})
             </button>
 
             <button
               onClick={() => navigateTimeline('next')}
-              className="p-2 bg-white border border-slate-200 hover:border-slate-400 text-slate-700 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer flex items-center justify-center shadow-2xs"
+              className="p-1.5 bg-white border border-slate-200 hover:border-slate-400 text-slate-700 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer flex items-center justify-center shadow-2xs"
               title={viewMode === 'weeks' ? "Avançar 2 semanas" : "Avançar 1 semana"}
             >
               <ChevronRight size={15} />
@@ -1195,23 +1403,23 @@ function GanttTimeline({
           {/* Multi-Year & Crop Season Selector */}
           <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0">
             <span className="text-[10px] font-black uppercase text-slate-500 tracking-tight px-1 flex items-center gap-1">
-              🌾 Safra / Ano:
+              <Layers size={11} className="text-indigo-500" /> Safra:
             </span>
             <select
               value={activeYear}
               onChange={(e) => handleSelectYear(parseInt(e.target.value, 10))}
-              className="bg-white text-slate-900 font-mono font-extrabold text-xs px-2.5 py-1 rounded-lg border border-slate-300 focus:outline-none cursor-pointer shadow-2xs"
+              className="bg-white text-slate-900 font-mono font-extrabold text-xs px-2 py-1 rounded-lg border border-slate-300 focus:outline-none cursor-pointer shadow-2xs"
             >
               {availableYears.map(y => (
                 <option key={y} value={y}>
-                  Safra {y} {y < now.getFullYear() ? '(Histórico 🔒)' : y === now.getFullYear() ? '(🟢 Safra Ativa)' : '(Futura 🔮)'}
+                  Safra {y} {y < now.getFullYear() ? '(Histórico)' : y === now.getFullYear() ? '(Ativa)' : '(Futura)'}
                 </option>
               ))}
             </select>
 
             {activeYear < now.getFullYear() && (
               <span className="text-[9px] font-bold bg-amber-100 text-amber-800 border border-amber-200 px-1.5 py-0.5 rounded flex items-center gap-1" title="Ano encerrado em modo histórico de auditoria">
-                🔒 Audit
+                <Lock size={10} /> Audit
               </span>
             )}
 
@@ -1225,143 +1433,167 @@ function GanttTimeline({
               <span>Safras</span>
             </button>
           </div>
+
+          {/* Fullscreen Control Room Mode Toggle */}
+          <button
+            type="button"
+            onClick={() => setIsFullscreen(prev => !prev)}
+            className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border transition-all cursor-pointer flex items-center gap-1.5 shadow-2xs shrink-0 ${
+              isFullscreen
+                ? 'bg-rose-600 hover:bg-rose-500 text-white border-rose-500'
+                : 'bg-indigo-600 hover:bg-indigo-500 text-white border-indigo-500'
+            }`}
+            title={isFullscreen ? 'Sair do modo Sala de Controle (Esc)' : 'Expandir Gantt em Tela Cheia (Sala de Controle)'}
+          >
+            {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+            <span>{isFullscreen ? 'Sair Tela Cheia' : 'Sala de Controle'}</span>
+          </button>
         </div>
       </div>
 
-      {/* ULTRA-COMPACT SLIM PCP VOLUME SUMMARY BAR (Visão Mensal + Acumulada) */}
-      <div className="bg-white px-4 py-2.5 rounded-xl border border-slate-200 shadow-2xs flex flex-wrap items-center justify-between gap-3 text-xs">
-        {/* Left: Product Badges */}
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 font-mono mr-1">
-            {activeMonthLabel ? `Volume (${activeMonthLabel} / Total):` : 'Volume Acumulado:'}
-          </span>
-          {productVolumeSummary.map(({ recipe, totalAccumulatedBatchesCount, totalAccumulatedVolumeLiters, monthBatchesCount, monthVolumeLiters, unfeasibleErrorCount, unfeasibleVolumeLiters }) => {
-            const colorOb = COLOR_OPTIONS.find(o => o.value === recipe.color) || COLOR_OPTIONS[0];
-
-            return (
-              <div 
-                key={recipe.id} 
-                className="flex items-center gap-2 px-2.5 py-1 bg-slate-50 border border-slate-200/80 rounded-lg text-slate-700 font-medium hover:border-slate-300 transition-all shadow-2xs"
-              >
-                <span className={`w-2.5 h-2.5 rounded-full ${colorOb.bg} border ${colorOb.border} shrink-0`}></span>
-                <span className="font-bold text-slate-800">{recipe.name}:</span>
-
-                {activeMonthLabel ? (
-                  <div className="flex items-center gap-1.5 font-mono">
-                    <span className="text-indigo-600 font-bold bg-indigo-50 px-1.5 py-0.5 rounded text-[11px]" title={`Programado no mês de ${activeMonthLabel}`}>
-                      {activeMonthLabel}: {monthVolumeLiters.toLocaleString('pt-BR')} L <span className="text-[9px] text-indigo-400 font-normal">({monthBatchesCount} lotes)</span>
-                    </span>
-                    <span className="text-slate-300">|</span>
-                    <span className="text-emerald-600 font-bold text-[11px]" title="Total Geral Acumulado no Gantt">
-                      Total: {totalAccumulatedVolumeLiters.toLocaleString('pt-BR')} L <span className="text-[9px] text-slate-400 font-normal">({totalAccumulatedBatchesCount} lotes)</span>
-                    </span>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-1 font-mono">
-                    <span className="font-bold text-emerald-600 text-[11px]">
-                      {totalAccumulatedVolumeLiters.toLocaleString('pt-BR')} L
-                    </span>
-                    <span className="text-[10px] text-slate-400">({totalAccumulatedBatchesCount} {totalAccumulatedBatchesCount === 1 ? 'lote' : 'lotes'})</span>
-                  </div>
-                )}
-
-                {unfeasibleVolumeLiters > 0 ? (
-                  <span className="text-[9px] font-bold bg-rose-100 text-rose-700 border border-rose-200 px-1.5 py-0.5 rounded ml-1" title={`${unfeasibleErrorCount} lote(s) não foi possível programar por falta de rota/capacidade`}>
-                    ⚠️ Sem Rota: -{unfeasibleVolumeLiters.toLocaleString('pt-BR')} L
-                  </span>
-                ) : (
-                  <span className="text-[9px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/60 px-1.5 py-0.5 rounded ml-1">
-                    ✓ 100%
-                  </span>
-                )}
-
-                {/* Trash button for surgical deletion of this product in this month */}
-                {onDeleteCampaignBatches && (monthBatchesCount > 0 || (activeMonth === null && totalAccumulatedBatchesCount > 0)) && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const targetM = activeMonth !== null ? activeMonth : 'all';
-                      const mText = activeMonthLabel ? `no mês de ${activeMonthLabel}` : 'em toda a safra';
-                      const bCount = activeMonth !== null ? monthBatchesCount : totalAccumulatedBatchesCount;
-                      const volText = (activeMonth !== null ? monthVolumeLiters : totalAccumulatedVolumeLiters).toLocaleString('pt-BR');
-                      if (confirm(`Tem certeza que deseja excluir os ${bCount} lote(s) (${volText} L) do produto ${recipe.name} ${mText}?`)) {
-                        onDeleteCampaignBatches(recipe.id, targetM);
-                      }
-                    }}
-                    className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-100/80 rounded-md transition-colors cursor-pointer ml-1 shrink-0"
-                    title={activeMonthLabel ? `Excluir lotes de ${recipe.name} no mês de ${activeMonthLabel}` : `Excluir todos os lotes de ${recipe.name}`}
-                  >
-                    <Trash2 size={13} />
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Right: Total Summary */}
-        <div className="flex items-center gap-3 font-mono text-xs shrink-0 ml-auto">
-          {activeMonthLabel && (
-            <span className="text-indigo-700 font-medium bg-indigo-50 border border-indigo-200/60 px-2 py-1 rounded-lg text-[11px]">
-              {activeMonthLabel}: <strong className="font-extrabold">{totalMonthVolumeAll.toLocaleString('pt-BR')} L</strong>
+      {/* ULTRA-COMPACT SLIM PCP VOLUME SUMMARY BAR + SINGLE-ROW MONTH PILLS (1st Fold Optimization) */}
+      <div className="bg-white px-4 py-2.5 rounded-xl border border-slate-200 shadow-2xs space-y-2.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          {/* Left: Product Badges */}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 font-mono mr-0.5">
+              {activeMonthLabel ? `Volume (${activeMonthLabel} / Safra):` : 'Volume Safra:'}
             </span>
-          )}
-          <span className="text-slate-500 font-medium">
-            Total Acumulado: <strong className="text-slate-900 font-extrabold text-sm">{totalAccumulatedVolumeAll.toLocaleString('pt-BR')} L</strong>
-          </span>
-          {totalUnfeasibleVolumeAll > 0 && (
-            <span className="text-rose-700 font-bold bg-rose-50 border border-rose-200 px-2 py-1 rounded-lg text-[11px]">
-              ⚠️ Não Programado: {totalUnfeasibleVolumeAll.toLocaleString('pt-BR')} L
-            </span>
-          )}
-        </div>
-      </div>
+            {productVolumeSummary.map(({ recipe, totalAccumulatedBatchesCount, totalAccumulatedVolumeLiters, monthBatchesCount, monthVolumeLiters, unfeasibleErrorCount, unfeasibleVolumeLiters }) => {
+              const colorOb = COLOR_OPTIONS.find(o => o.value === recipe.color) || COLOR_OPTIONS[0];
 
-      {/* Month Selection Filter Bar */}
-      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 px-1">
-          <div className="flex items-center gap-1.5">
-            <span className="w-1.5 h-3 rounded bg-indigo-600 inline-block"></span>
-            <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 font-mono">
-              Filtro por Mês (Safra {activeYear})
-            </span>
+              return (
+                <div 
+                  key={recipe.id} 
+                  className="flex items-center gap-2 px-2.5 py-1 bg-slate-50 border border-slate-200/80 rounded-lg text-slate-700 font-medium hover:border-slate-300 transition-all shadow-2xs"
+                >
+                  <span className={`w-2.5 h-2.5 rounded-full ${colorOb.bg} border ${colorOb.border} shrink-0`}></span>
+                  <span className="font-bold text-slate-800">{recipe.name}:</span>
+
+                  {activeMonthLabel ? (
+                    <div className="flex items-center gap-1.5 font-mono">
+                      <span className="text-indigo-600 font-bold bg-indigo-50 px-1.5 py-0.5 rounded text-[11px]" title={`Programado no mês de ${activeMonthLabel}`}>
+                        {activeMonthLabel}: {monthVolumeLiters.toLocaleString('pt-BR')} L <span className="text-[9px] opacity-80 font-normal">({monthBatchesCount})</span>
+                      </span>
+                      <span className="text-slate-300">|</span>
+                      <span className="text-emerald-600 font-bold text-[11px]" title="Total Geral Acumulado na Safra">
+                        Safra: {totalAccumulatedVolumeLiters.toLocaleString('pt-BR')} L <span className="text-[9px] text-slate-400 font-normal">({totalAccumulatedBatchesCount})</span>
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1 font-mono">
+                      <span className="font-bold text-emerald-600 text-[11px]">
+                        {totalAccumulatedVolumeLiters.toLocaleString('pt-BR')} L
+                      </span>
+                      <span className="text-[10px] text-slate-400">({totalAccumulatedBatchesCount} {totalAccumulatedBatchesCount === 1 ? 'lote' : 'lotes'})</span>
+                    </div>
+                  )}
+
+                  {unfeasibleVolumeLiters > 0 ? (
+                    <span className="text-[9px] font-bold bg-rose-100 text-rose-700 border border-rose-200 px-1.5 py-0.5 rounded ml-0.5 flex items-center gap-1" title={`${unfeasibleErrorCount} lote(s) não foi possível programar por falta de rota/capacidade`}>
+                      <AlertTriangle size={10} /> -{unfeasibleVolumeLiters.toLocaleString('pt-BR')} L
+                    </span>
+                  ) : (
+                    <span className="text-[9px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/60 px-1.5 py-0.5 rounded ml-0.5 flex items-center gap-0.5">
+                      <Check size={10} /> 100%
+                    </span>
+                  )}
+
+                  {/* Trash button for surgical deletion of this product in this month */}
+                  {onDeleteCampaignBatches && (monthBatchesCount > 0 || (activeMonth === null && totalAccumulatedBatchesCount > 0)) && (
+                    <button
+                      type="button"
+                      onClick={async (e) => {
+                        e.stopPropagation();
+                        const targetM = activeMonth !== null ? activeMonth : 'all';
+                        const mText = activeMonthLabel ? `no mês de ${activeMonthLabel}` : 'em toda a safra';
+                        const bCount = activeMonth !== null ? monthBatchesCount : totalAccumulatedBatchesCount;
+                        const volText = (activeMonth !== null ? monthVolumeLiters : totalAccumulatedVolumeLiters).toLocaleString('pt-BR');
+                        const accepted = await confirmAction({
+                          title: `Excluir Lotes de ${recipe.name}`,
+                          description: `Tem certeza que deseja excluir os ${bCount} lote(s) (${volText} L) do produto "${recipe.name}" ${mText}?`,
+                          confirmLabel: 'Excluir Lotes',
+                          variant: 'danger'
+                        });
+                        if (accepted) {
+                          onDeleteCampaignBatches(recipe.id, targetM);
+                          notify(`${bCount} lote(s) de ${recipe.name} removidos ${mText}.`, 'info', 'Lotes desprogramados');
+                        }
+                      }}
+                      className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-100/80 rounded-md transition-colors cursor-pointer ml-0.5 shrink-0"
+                      title={activeMonthLabel ? `Excluir lotes de ${recipe.name} no mês de ${activeMonthLabel}` : `Excluir todos os lotes de ${recipe.name}`}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
           </div>
-          <span className="text-[9px] font-bold text-indigo-600 bg-indigo-50 px-2.5 py-0.5 rounded-full font-mono md:self-center self-start">
-            Total planejado da planta distribuído nos meses de safra
-          </span>
+
+          {/* Right: Total Summary */}
+          <div className="flex items-center gap-2.5 font-mono text-xs shrink-0 ml-auto">
+            {activeMonthLabel && (
+              <span className="text-indigo-700 font-medium bg-indigo-50 border border-indigo-200/60 px-2 py-0.5 rounded-lg text-[11px]">
+                {activeMonthLabel}: <strong className="font-extrabold">{totalMonthVolumeAll.toLocaleString('pt-BR')} L</strong>
+              </span>
+            )}
+            <span className="text-slate-500 font-medium">
+              Safra {activeYear}: <strong className="text-slate-900 font-extrabold text-sm">{totalAccumulatedVolumeAll.toLocaleString('pt-BR')} L</strong>
+            </span>
+            {totalUnfeasibleVolumeAll > 0 && (
+              <span className="text-rose-700 font-bold bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-lg text-[11px] flex items-center gap-1">
+                <AlertTriangle size={11} /> Não Programado: {totalUnfeasibleVolumeAll.toLocaleString('pt-BR')} L
+              </span>
+            )}
+          </div>
         </div>
-        
-        <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-12 gap-1.5">
+
+        {/* Sleek Single-Row Month Pill Navigation */}
+        <div className="pt-2 border-t border-slate-100 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 font-mono shrink-0 mr-1">
+            Meses ({activeYear}):
+          </span>
+          <button
+            type="button"
+            onClick={() => setActiveMonth(null)}
+            className={`px-2.5 py-1 rounded-lg border text-[10px] font-extrabold uppercase tracking-wider transition-all cursor-pointer shrink-0 ${
+              activeMonth === null
+                ? 'bg-indigo-600 border-indigo-500 text-white shadow-xs'
+                : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-600'
+            }`}
+            title="Visualizar todos os 12 meses contínuos da safra"
+          >
+            Ano Todo
+          </button>
           {MONTHS_PT.map((mName, mIdx) => {
             const stats = getMonthlyStats(mIdx);
             const isSelected = activeMonth === mIdx;
             const hasActivity = stats.batchesCount > 0 || stats.prevCount > 0;
-            
+
             return (
               <button
                 key={mIdx}
                 type="button"
                 onClick={() => handleSelectMonth(mIdx)}
-                className={`py-2 px-1 rounded-xl border transition-all text-center cursor-pointer flex flex-col justify-center items-center ${
+                className={`px-2.5 py-1 rounded-lg border transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${
                   isSelected
-                    ? 'bg-indigo-600 border-indigo-700 text-white shadow-md font-black scale-[1.03] -translate-y-0.5 ring-2 ring-indigo-200'
+                    ? 'bg-indigo-600 border-indigo-500 text-white shadow-sm font-black'
                     : hasActivity
-                    ? 'bg-indigo-50/40 hover:bg-indigo-50 border-indigo-200 text-indigo-900 font-semibold shadow-2xs'
-                    : 'bg-slate-50/80 hover:bg-slate-100 border-slate-200 text-slate-500 font-medium'
+                    ? 'bg-indigo-50/50 hover:bg-indigo-50 border-indigo-200/80 text-indigo-900 font-bold'
+                    : 'bg-slate-50/70 hover:bg-slate-100 border-slate-200 text-slate-500 font-semibold'
                 }`}
+                title={`${mName} ${activeYear}: ${stats.batchesCount} lote(s), ${stats.prevCount} preventiva(s)`}
               >
-                <span className="text-[11px] uppercase tracking-wider font-extrabold">{mName.slice(0, 3)}</span>
-                <span className={`text-[8px] mt-1 font-mono leading-none ${isSelected ? 'text-indigo-100 font-bold' : 'text-slate-400'}`}>
-                  {hasActivity ? (
-                    <span className="flex items-center gap-0.5 justify-center leading-none">
-                      {stats.batchesCount > 0 && `📦${stats.batchesCount}`}
-                      {stats.prevCount > 0 && `🔒${stats.prevCount}`}
-                    </span>
-                  ) : (
-                    'Vazio'
-                  )}
-                </span>
+                <span className="text-[10px] uppercase tracking-wider">{mName.slice(0, 3)}</span>
+                {hasActivity && (
+                  <span className={`text-[9px] font-mono px-1 rounded leading-tight ${
+                    isSelected ? 'bg-white/20 text-white' : 'bg-indigo-100 text-indigo-700'
+                  }`}>
+                    {stats.batchesCount}
+                    {stats.prevCount > 0 ? `+${stats.prevCount}P` : ''}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -1371,114 +1603,198 @@ function GanttTimeline({
       {/* Gantt Interactive Area */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col" id="gantt-board">
         {/* Shaded legend and Filter scale bar */}
-        <div className="flex flex-col xl:flex-row bg-slate-50 text-xs border-b border-slate-200 px-4 py-3 gap-3 xl:items-center justify-between select-none">
+        <div className="flex flex-col xl:flex-row bg-slate-50 text-xs border-b border-slate-200 px-4 py-2.5 gap-2.5 xl:items-center justify-between select-none">
           {/* Dynamic Legend from Active Recipes */}
           <div className="flex flex-wrap items-center gap-3">
             {recipes.map(r => {
               const colorOb = COLOR_OPTIONS.find(o => o.value === r.color) || COLOR_OPTIONS[0];
               return (
-                <span key={r.id} className="flex items-center gap-1 font-semibold text-slate-700">
-                  <span className={`w-3 h-3 rounded-full ${colorOb.bg} inline-block`}></span> {r.name}
+                <span key={r.id} className="flex items-center gap-1.5 font-semibold text-slate-700 text-[11px]">
+                  <span className={`w-2.5 h-2.5 rounded-full ${colorOb.bg} inline-block shadow-2xs`}></span> {r.name}
                 </span>
               );
             })}
-            <span className="flex items-center gap-1 font-semibold text-slate-700">
-              <span className="w-3 h-3 rounded-sm bg-stone-950 border border-amber-500/60 inline-block"></span> PREVENTIVAS
+            <span className="flex items-center gap-1.5 font-semibold text-slate-700 text-[11px]">
+              <span
+                className="w-3.5 h-2.5 rounded-xs border border-amber-500/70 inline-block"
+                style={{ backgroundImage: 'repeating-linear-gradient(-45deg, #1c1917, #1c1917 3px, #44403c 3px, #44403c 6px)' }}
+              ></span>
+              Preventivas
+            </span>
+            <span className="hidden sm:inline-flex items-center gap-1 text-[10px] text-slate-400 font-medium border-l border-slate-200 pl-2.5">
+              <Hand size={11} /> Arraste para navegar • Clique no vazio para programar
             </span>
           </div>
 
           {/* Scale Filters & Row Customization */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-[9px] font-black uppercase text-slate-400 tracking-wider flex items-center gap-1 mr-1">
-              <Eye size={12} /> Ajustar Equipamentos / Escalas:
+              <Eye size={12} /> Escalas:
             </span>
-            {Array.from(new Set([
-              'Erlenmeyer', 'Balão', '100L', '500L', '3000_5000L', 'Envase',
-              ...fullAssetsList.map(a => a.scaleType)
-            ])).map((scale) => {
-              const active = visibleScales[scale] !== false;
+            {scaleGroups.map(({ scaleType: scale, isExpanded: active, avgUtilization }) => {
               const customLabel = customScaleLabels?.[scale];
               const label = customLabel || (scale === '3000_5000L' ? 'Tanques 3kL/5kL' : scale === 'Envase' ? 'Envase' : scale);
 
-              let scaleBadgeColor = active ? 'bg-indigo-900 text-indigo-100 border-indigo-800' : 'bg-slate-100 text-slate-400 border-slate-200';
-              if (scale === 'Erlenmeyer') scaleBadgeColor = active ? 'bg-teal-900 text-teal-100 border-teal-800' : 'bg-slate-100 text-slate-400 border-slate-200';
-              else if (scale === 'Balão') scaleBadgeColor = active ? 'bg-sky-900 text-sky-100 border-sky-800' : 'bg-slate-100 text-slate-400 border-slate-200';
-              else if (scale === '100L') scaleBadgeColor = active ? 'bg-orange-950 text-orange-100 border-orange-800' : 'bg-slate-100 text-slate-400 border-slate-200';
-              else if (scale === '500L') scaleBadgeColor = active ? 'bg-amber-900 text-amber-100 border-amber-800' : 'bg-slate-100 text-slate-400 border-slate-200';
-              else if (scale === '3000_5000L') scaleBadgeColor = active ? 'bg-purple-900 text-purple-100 border-purple-800' : 'bg-slate-100 text-slate-400 border-slate-200';
-              else if (scale === 'Envase') scaleBadgeColor = active ? 'bg-rose-900 text-rose-100 border-rose-800' : 'bg-slate-100 text-slate-400 border-slate-200';
+              let scaleBadgeColor = active ? 'bg-indigo-900 text-indigo-100 border-indigo-700' : 'bg-slate-100 text-slate-400 border-slate-200 opacity-65';
+              if (scale === 'Erlenmeyer') scaleBadgeColor = active ? 'bg-teal-900 text-teal-100 border-teal-700' : 'bg-slate-100 text-slate-400 border-slate-200 opacity-65';
+              else if (scale === 'Balão') scaleBadgeColor = active ? 'bg-sky-900 text-sky-100 border-sky-700' : 'bg-slate-100 text-slate-400 border-slate-200 opacity-65';
+              else if (scale === '100L') scaleBadgeColor = active ? 'bg-orange-950 text-orange-100 border-orange-700' : 'bg-slate-100 text-slate-400 border-slate-200 opacity-65';
+              else if (scale === '500L') scaleBadgeColor = active ? 'bg-amber-900 text-amber-100 border-amber-700' : 'bg-slate-100 text-slate-400 border-slate-200 opacity-65';
+              else if (scale === '3000_5000L') scaleBadgeColor = active ? 'bg-purple-900 text-purple-100 border-purple-700' : 'bg-slate-100 text-slate-400 border-slate-200 opacity-65';
+              else if (scale === 'Envase') scaleBadgeColor = active ? 'bg-rose-900 text-rose-100 border-rose-700' : 'bg-slate-100 text-slate-400 border-slate-200 opacity-65';
 
               return (
-                <div key={scale} className="flex items-center rounded-lg border border-slate-300 overflow-hidden shadow-2xs">
-                  <button
-                    type="button"
-                    onClick={() => setVisibleScales(prev => ({ ...prev, [scale]: visibleScales[scale] === false ? true : false }))}
-                    className={`px-2.5 py-1 text-[10px] font-extrabold transition-all cursor-pointer flex items-center gap-1 ${scaleBadgeColor}`}
-                    title={`Clique para alternar visibilidade da escala ${scale}`}
-                  >
-                    <span>{label}</span>
-                  </button>
-                </div>
+                <button
+                  key={scale}
+                  type="button"
+                  onClick={() => setVisibleScales(prev => ({ ...prev, [scale]: prev[scale] === false ? true : false }))}
+                  className={`px-2.5 py-1 text-[10px] font-extrabold rounded-lg border transition-all cursor-pointer flex items-center gap-1.5 shadow-2xs ${scaleBadgeColor}`}
+                  title={`Clique para expandir/recolher a escala ${label} (Ocupação média: ${avgUtilization}%)`}
+                >
+                  <span>{label}</span>
+                  <span className="text-[9px] font-mono opacity-80">{avgUtilization}%</span>
+                </button>
               );
             })}
           </div>
 
-          <div className="text-[10px] text-indigo-600 bg-indigo-50 font-bold px-2 py-0.5 rounded flex items-center gap-1 xl:self-center self-start">
-            <span className="animate-ping w-1.5 h-1.5 rounded-full bg-indigo-500"></span> Linha vermelha atual ({formatFullDate(now.toISOString())})
+          <div className="text-[10px] text-indigo-600 bg-indigo-50 border border-indigo-200/50 font-bold px-2.5 py-0.5 rounded-lg flex items-center gap-1.5 xl:self-center self-start shrink-0">
+            <span className="animate-ping w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+            <span>Agora: {formatFullDate(now.toISOString())}</span>
           </div>
         </div>
 
         <div className="flex overflow-hidden relative">
           
-          {/* Pinned Left Sidebar: Production Assets */}
-          <div className="w-64 bg-slate-900 text-slate-200 shrink-0 border-r border-slate-800 z-10 select-none flex flex-col" id="gantt-sidebar">
-            {/* Top Empty Header Spacer to match timeline headers date row height */}
-            <div className="h-[68px] bg-slate-950 border-b border-slate-800 sticky top-0 flex items-center px-4">
-              <span className="text-[10px] font-black uppercase tracking-widest text-slate-500">ATIVOS DA INDÚSTRIA</span>
+          {/* Pinned Left Sidebar: Grouped Production Assets + Real Period Utilization % */}
+          <div className="w-68 bg-slate-900 text-slate-200 shrink-0 border-r border-slate-800 z-10 select-none flex flex-col" id="gantt-sidebar">
+            {/* Top Header Spacer matching 68px timeline header (32px weeks + 36px days) */}
+            <div className="h-[68px] bg-slate-950 border-b border-slate-800 sticky top-0 flex items-center justify-between px-3.5">
+              <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 flex items-center gap-1.5">
+                <Activity size={12} className="text-cyan-400" /> Ativos da Planta
+              </span>
+              <span className="text-[9px] font-mono font-bold uppercase tracking-wider text-slate-500">
+                Ocupação
+              </span>
             </div>
 
-            {/* Rows list of assets */}
-            <div className="divide-y divide-slate-800/60 break-words">
-              {assetsList.map((asset) => {
-                // Determine category color decoration
-                let scaleBadgeColor = 'bg-slate-800 text-slate-400';
-                if (asset.scaleType === 'Erlenmeyer') scaleBadgeColor = 'bg-teal-900/40 text-teal-300 border-teal-800';
-                else if (asset.scaleType === 'Balão') scaleBadgeColor = 'bg-sky-900/40 text-sky-300 border-sky-800';
-                else if (asset.scaleType === '100L') scaleBadgeColor = 'bg-orange-900/40 text-orange-300 border-orange-800';
-                else if (asset.scaleType === '500L') scaleBadgeColor = 'bg-amber-900/40 text-amber-300 border-amber-800';
-                else if (asset.scaleType === '3000_5000L') scaleBadgeColor = 'bg-purple-900/40 text-purple-300 border-purple-800';
-                else if (asset.scaleType === 'Envase') scaleBadgeColor = 'bg-rose-900/40 text-rose-300 border-rose-800';
+            {/* Grouped Rows list of assets */}
+            <div className="break-words">
+              {scaleGroups.map((group) => {
+                const groupAvg = group.avgUtilization;
+                const avgBadgeClass = groupAvg >= 85
+                  ? 'bg-rose-500/20 text-rose-300 border-rose-500/30'
+                  : groupAvg >= 60
+                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                  : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
 
                 return (
-                  <div
-                    key={asset.id}
-                    className="h-12 px-3 flex flex-col justify-center bg-slate-900 text-xs hover:bg-slate-800 border-b border-slate-800/50"
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="font-bold text-slate-200 tracking-tight text-[11px] truncate" title={asset.name}>
-                        {asset.name}
+                  <React.Fragment key={group.scaleType}>
+                    {/* Synchronized h-8 Scale Group Header Row */}
+                    <button
+                      type="button"
+                      onClick={() => setVisibleScales(prev => ({ ...prev, [group.scaleType]: !group.isExpanded }))}
+                      className="w-full h-8 px-3 bg-slate-950/90 hover:bg-slate-950 border-b border-slate-800 flex items-center justify-between text-left cursor-pointer transition-colors"
+                      title={group.isExpanded ? `Recolher ${group.label}` : `Expandir ${group.label}`}
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        {group.isExpanded ? (
+                          <ChevronDown size={13} className="text-cyan-400 shrink-0" />
+                        ) : (
+                          <ChevronRight size={13} className="text-slate-500 shrink-0" />
+                        )}
+                        <span className="text-[10px] font-black uppercase tracking-wider text-slate-300 truncate">
+                          {group.label}
+                        </span>
+                        <span className="text-[9px] font-mono text-slate-500 shrink-0">
+                          ({group.assets.length})
+                        </span>
+                      </div>
+                      <span className={`text-[9px] font-mono font-extrabold px-1.5 py-0.5 rounded border shrink-0 ${avgBadgeClass}`}>
+                        {groupAvg}%
                       </span>
-                      <span className={`px-1 rounded text-[9px] font-mono uppercase font-bold border ${scaleBadgeColor} shrink-0`}>
-                        {asset.scaleType === '3000_5000L' ? (asset.capacityLiters === 3000 ? '3kL' : '5kL') : asset.scaleType === 'Envase' ? 'Env.' : asset.scaleType}
-                      </span>
-                    </div>
-                  </div>
+                    </button>
+
+                    {/* Asset Rows (only when group is expanded) */}
+                    {group.isExpanded && group.assets.map((asset) => {
+                      const utilPct = assetUtilizationMap[asset.id] || 0;
+                      const barColor = utilPct >= 85
+                        ? 'bg-rose-500'
+                        : utilPct >= 60
+                        ? 'bg-amber-400'
+                        : utilPct > 0
+                        ? 'bg-emerald-400'
+                        : 'bg-slate-700';
+
+                      const pctTextColor = utilPct >= 85
+                        ? 'text-rose-300'
+                        : utilPct >= 60
+                        ? 'text-amber-300'
+                        : utilPct > 0
+                        ? 'text-emerald-300'
+                        : 'text-slate-500';
+
+                      let scaleBadgeColor = 'bg-slate-800 text-slate-400 border-slate-700';
+                      if (asset.scaleType === 'Erlenmeyer') scaleBadgeColor = 'bg-teal-900/40 text-teal-300 border-teal-800';
+                      else if (asset.scaleType === 'Balão') scaleBadgeColor = 'bg-sky-900/40 text-sky-300 border-sky-800';
+                      else if (asset.scaleType === '100L') scaleBadgeColor = 'bg-orange-900/40 text-orange-300 border-orange-800';
+                      else if (asset.scaleType === '500L') scaleBadgeColor = 'bg-amber-900/40 text-amber-300 border-amber-800';
+                      else if (asset.scaleType === '3000_5000L') scaleBadgeColor = 'bg-purple-900/40 text-purple-300 border-purple-800';
+                      else if (asset.scaleType === 'Envase') scaleBadgeColor = 'bg-rose-900/40 text-rose-300 border-rose-800';
+
+                      const isHoveredAsset = hoveredStepInfo?.asset.id === asset.id;
+
+                      return (
+                        <div
+                          key={asset.id}
+                          className={`h-12 px-3.5 flex flex-col justify-center text-xs border-b border-slate-800/70 transition-colors ${
+                            isHoveredAsset ? 'bg-slate-800/95' : 'bg-slate-900 hover:bg-slate-800/70'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="font-bold text-slate-200 tracking-tight text-[11px] truncate" title={asset.name}>
+                              {asset.name}
+                            </span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span className={`text-[9px] font-mono font-extrabold ${pctTextColor}`} title={`Taxa de ocupação de ${asset.name} no período visível`}>
+                                {utilPct}%
+                              </span>
+                              <span className={`px-1 rounded text-[8px] font-mono uppercase font-bold border ${scaleBadgeColor}`}>
+                                {asset.scaleType === '3000_5000L' ? (asset.capacityLiters === 3000 ? '3kL' : '5kL') : asset.scaleType === 'Envase' ? 'Env.' : asset.scaleType}
+                              </span>
+                            </div>
+                          </div>
+                          {/* Micro Utilization Bar */}
+                          <div className="w-full h-1 bg-slate-800 rounded-full overflow-hidden mt-1.5">
+                            <div
+                              className={`h-full rounded-full transition-all duration-300 ${barColor}`}
+                              style={{ width: `${utilPct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </React.Fragment>
                 );
               })}
             </div>
           </div>
 
-          {/* Right Scrollable Timeline Container */}
+          {/* Right Scrollable Timeline Container (with Drag-to-Scroll) */}
           <div 
             ref={timelineContentRef} 
-            className="flex-1 overflow-x-auto relative" 
+            className={`flex-1 overflow-x-auto relative ${isGrabbing ? 'cursor-grabbing select-none' : ''}`}
             id="gantt-timeline-scroller"
             onScroll={handleScroll}
+            onMouseDown={handleCanvasMouseDown}
+            onMouseMove={handleCanvasMouseMove}
+            onMouseUp={handleCanvasMouseUpOrLeave}
+            onMouseLeave={handleCanvasMouseUpOrLeave}
           >
             {/* TIMELINE HEADERS */}
-            <div className="sticky top-0 z-20 bg-white border-b border-slate-200 shadow-2xs select-none" style={{ width: `${totalDays * dayWidth}px` }}>
+            <div className="sticky top-0 z-20 border-b border-slate-800 shadow-2xs select-none" style={{ width: `${totalDays * dayWidth}px` }}>
               {/* Row 1: Weeks */}
-              <div className="flex h-8 bg-slate-900 border-b border-slate-800">
+              <div className="flex h-8 bg-slate-950 border-b border-slate-800/90">
                 {(Object.entries(weeksMap) as [string, { weekNum: number; days: Date[] }][]).map(([key, value]) => {
                   const width = value.days.length * dayWidth;
                   return (
@@ -1494,24 +1810,30 @@ function GanttTimeline({
               </div>
 
               {/* Row 2: Days */}
-              <div className="flex h-9 bg-slate-800 text-white divide-x divide-slate-700">
+              <div className="flex h-9 bg-slate-900 text-white divide-x divide-slate-800">
                 {daysArray.map((day, idx) => {
                   const dayOfWeek = day.getDay();
-                  const isWeekend = dayOfWeek === 0 || dayOfWeek === 6; // Sunday or Saturday
-                  
-                  // Weekend styling
-                  const bgClass = isWeekend ? 'bg-slate-700/80 text-amber-200 font-semibold' : 'bg-slate-800';
-                  
-                  // Determine compactness based on zoom density
+                  const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
+                  const isToday =
+                    day.getDate() === now.getDate() &&
+                    day.getMonth() === now.getMonth() &&
+                    day.getFullYear() === now.getFullYear();
+
+                  const bgClass = isToday
+                    ? 'bg-indigo-950 text-cyan-300 font-bold'
+                    : isWeekend
+                    ? 'bg-slate-800/80 text-amber-200/90 font-semibold'
+                    : 'bg-slate-900 text-slate-200';
+
                   const isCompact = zoomLevel < 75;
-                  
+
                   return (
                     <div
                       key={idx}
                       className={`h-full flex flex-col justify-center items-center leading-tight shrink-0 text-center ${bgClass}`}
                       style={{ width: `${dayWidth}px` }}
                     >
-                      <span className="text-[9px] capitalize font-mono text-slate-300">
+                      <span className="text-[9px] capitalize font-mono text-slate-400">
                         {day.toLocaleDateString('pt-BR', { weekday: isCompact ? 'narrow' : 'short' })}
                       </span>
                       <span className={`${isCompact ? 'text-[9px] font-black' : 'text-[11px] font-extrabold'} tracking-tight`}>
@@ -1523,29 +1845,35 @@ function GanttTimeline({
               </div>
             </div>
 
-            {/* GRID CANVAS & BLOCKS */}
+            {/* GRID CANVAS & BLOCKS (Native Dual-Mode Obsidian / Crystal Canvas) */}
             <div 
-              className="relative divide-y divide-slate-200/80 bg-slate-100" 
+              className={`relative ${
+                tintedGlass
+                  ? 'bg-[#080d1a]'
+                  : 'bg-slate-50'
+              }`}
               style={{ width: `${totalDays * dayWidth}px` }}
               id="gantt-rows-container"
             >
               {/* Draw Vertical shading guidelines for weekend columns and calendar days */}
               <div className="absolute inset-y-0 left-0 flex pointer-events-none z-0">
                 {daysArray.map((day, idx) => {
-                   const dayOfWeek = day.getDay();
-                   const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
-                   const isMonday = dayOfWeek === 1;
+                  const dayOfWeek = day.getDay();
+                  const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
+                  const isMonday = dayOfWeek === 1;
 
-                   const borderClass = (viewMode === 'weeks' && isMonday) 
-                     ? 'border-r-2 border-indigo-400/40' 
-                     : 'border-r border-slate-200/60';
+                  const borderClass = (viewMode === 'weeks' && isMonday)
+                    ? (tintedGlass ? 'border-r-2 border-indigo-400/25' : 'border-r-2 border-indigo-400/40')
+                    : (tintedGlass ? 'border-r border-white/[0.06]' : 'border-r border-slate-200/70');
+
+                  const weekendBg = isWeekend
+                    ? (tintedGlass ? 'bg-white/[0.025]' : 'bg-slate-200/35')
+                    : 'bg-transparent';
 
                   return (
                     <div
                       key={idx}
-                      className={`h-full shrink-0 ${borderClass} ${
-                        isWeekend ? 'bg-slate-300/10' : 'bg-transparent'
-                      }`}
+                      className={`h-full shrink-0 ${borderClass} ${weekendBg}`}
                       style={{ width: `${dayWidth}px` }}
                     />
                   );
@@ -1555,98 +1883,89 @@ function GanttTimeline({
               {/* Draw Current Time Virtual Marker Line */}
               {isTodayVisible && (
                 <div 
-                  className="absolute inset-y-0 w-0.5 bg-red-500 z-10 pointer-events-none"
+                  className="absolute inset-y-0 w-0.5 bg-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.75)] z-20 pointer-events-none"
                   style={{ left: `${todayLinePos}px` }}
                   title={`Data e hora atual: ${formatFullDate(now.toISOString())}`}
                 >
-                  <div className="absolute top-0 -translate-x-1/2 bg-red-500 text-white px-1.5 py-0.5 rounded text-[8px] font-black tracking-widest uppercase shadow-md leading-none whitespace-nowrap">
+                  <div className="absolute top-0 -translate-x-1/2 bg-rose-600 text-white px-1.5 py-0.5 rounded text-[8px] font-black tracking-widest uppercase shadow-md leading-none whitespace-nowrap">
                     AGORA ({formatShortDate(now.toISOString())})
                   </div>
                 </div>
               )}
 
-              {/* Loop and draw batches & preventatives inside rows aligned with assetsList */}
-              {assetsList.map((asset) => {
-                const normRowAssetId = normalizeAssetId(asset.id, envaseLinesCount);
-                return (
+              {/* Synchronized Grouped Rows & Asset Rows matching #gantt-sidebar height 1:1 */}
+              {scaleGroups.map((group) => (
+                <React.Fragment key={group.scaleType}>
+                  {/* Synchronized h-8 Scale Group Band across Timeline */}
                   <div
-                    key={asset.id}
-                    id={`gantt-asset-row-${normRowAssetId}`}
-                    className="h-12 relative flex items-center z-0 group hover:bg-indigo-50/20 transition-colors cursor-crosshair"
-                    onClick={(e) => {
-                      if ((e.target as HTMLElement).closest('button')) return;
-
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      const clickX = e.clientX - rect.left;
-                      const clickedHoursFromStart = clickX / hourWidth;
-                      const clickedMs = timelineStart.getTime() + clickedHoursFromStart * 60 * 60 * 1000;
-                      const clickedDate = new Date(clickedMs);
-                      clickedDate.setMinutes(clickedDate.getMinutes() >= 30 ? 30 : 0, 0, 0);
-
-                      const defaultRecipe = recipes[0]?.id || '';
-                      setQuickScheduleData({
-                        asset,
-                        clickedDate,
-                        recipeId: defaultRecipe,
-                        anchorMode: 'clicked_asset',
-                        opNumber: `OP-${Math.floor(1000 + Math.random() * 9000)}`
-                      });
+                    onClick={() => {
+                      if (didDragRef.current) {
+                        didDragRef.current = false;
+                        return;
+                      }
+                      setVisibleScales(prev => ({ ...prev, [group.scaleType]: !group.isExpanded }));
                     }}
-                    title={`Clique no espaço em branco para agendar um lote em ${asset.name}`}
+                    className={`h-8 relative z-[1] flex items-center px-3 cursor-pointer border-b transition-colors ${
+                      tintedGlass
+                        ? 'bg-slate-900/75 hover:bg-slate-900/95 border-white/[0.08]'
+                        : 'bg-slate-200/60 hover:bg-slate-200/90 border-slate-300/70'
+                    }`}
                   >
-                    
-                    {/* PREVENTIVE BLOCKS */}
-                    {preventatives
-                      .filter(p => isAssetMatch(p.assetId, asset.id, envaseLinesCount))
-                      .map((prev) => {
-                        const start = new Date(prev.startDateTime);
-                        const end = new Date(prev.endDateTime);
+                    <span className={`sticky left-3 text-[9px] font-mono font-bold uppercase tracking-widest select-none ${
+                      tintedGlass ? 'text-slate-400' : 'text-slate-600'
+                    }`}>
+                      {group.label} • {group.assets.length} ativo(s) • Média {group.avgUtilization}%
+                      {!group.isExpanded && ' (recolhido — clique para expandir)'}
+                    </span>
+                  </div>
 
-                        // Overlap calculations
-                        if (end <= timelineStart || start >= timelineEnd) return null; // Outside range
+                  {/* Asset Timeline Rows when expanded */}
+                  {group.isExpanded && group.assets.map((asset) => {
+                    const normRowAssetId = normalizeAssetId(asset.id, envaseLinesCount);
+                    return (
+                      <div
+                        key={asset.id}
+                        id={`gantt-asset-row-${normRowAssetId}`}
+                        className={`h-12 relative flex items-center z-0 group border-b transition-colors ${
+                          isGrabbing ? 'cursor-grabbing' : 'cursor-crosshair'
+                        } ${
+                          tintedGlass
+                            ? 'border-white/[0.06] hover:bg-cyan-500/[0.06]'
+                            : 'border-slate-200/80 hover:bg-indigo-50/50'
+                        }`}
+                        onClick={(e) => {
+                          if (didDragRef.current) {
+                            didDragRef.current = false;
+                            return;
+                          }
+                          if ((e.target as HTMLElement).closest('button')) return;
 
-                        const vStart = start < timelineStart ? timelineStart : start;
-                        const vEnd = end > timelineEnd ? timelineEnd : end;
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          const clickX = e.clientX - rect.left;
+                          const clickedHoursFromStart = clickX / hourWidth;
+                          const clickedMs = timelineStart.getTime() + clickedHoursFromStart * 60 * 60 * 1000;
+                          const clickedDate = new Date(clickedMs);
+                          clickedDate.setMinutes(clickedDate.getMinutes() >= 30 ? 30 : 0, 0, 0);
 
-                        const leftHours = (vStart.getTime() - timelineStart.getTime()) / (1000 * 60 * 60);
-                        const durHours = (vEnd.getTime() - vStart.getTime()) / (1000 * 60 * 60);
+                          const defaultRecipe = recipes[0]?.id || '';
+                          setQuickScheduleData({
+                            asset,
+                            clickedDate,
+                            recipeId: defaultRecipe,
+                            anchorMode: 'clicked_asset',
+                            opNumber: `OP-${Math.floor(1000 + Math.random() * 9000)}`
+                          });
+                        }}
+                      >
+                        {/* PREVENTIVE BLOCKS (Industrial Engineering Hazard Stripes, non-pulsing) */}
+                        {preventatives
+                          .filter(p => isAssetMatch(p.assetId, asset.id, envaseLinesCount))
+                          .map((prev) => {
+                            const start = new Date(prev.startDateTime);
+                            const end = new Date(prev.endDateTime);
 
-                        const leftPx = leftHours * hourWidth;
-                        const widthPx = durHours * hourWidth;
+                            if (end <= timelineStart || start >= timelineEnd) return null;
 
-                        return (
-                          <button
-                            key={prev.id}
-                            onClick={() => setSelectedBlock({ type: 'preventative', preventative: prev, asset })}
-                            className="absolute h-[34px] rounded bg-stone-950 text-amber-400 border border-stone-800 z-20 flex items-center justify-start px-2 py-0.5 hover:scale-[1.01] hover:shadow transition-transform text-left cursor-pointer overflow-hidden animate-pulse"
-                            style={{
-                              left: `${leftPx}px`,
-                              width: `${widthPx}px`,
-                            }}
-                          >
-                            <div className="truncate text-[9px] uppercase tracking-wider font-extrabold font-mono w-full">
-                              🔒 PREVENTIVA: {prev.description}
-                            </div>
-                          </button>
-                        );
-                      })}
-
-                    {/* BATCH STEP BLOCKS */}
-                    {batches.flatMap((batch) => {
-                      const recipe = recipes.find(r => r.id === batch.productId);
-                      const recipeColorOb = COLOR_OPTIONS.find(o => o.value === recipe?.color) || COLOR_OPTIONS[0];
-
-                      return batch.steps
-                        .map((step, stepIdx) => ({ step, stepIdx, batch, recipe, recipeColorOb }))
-                        .filter(({ step }) => isAssetMatch(step.assetId, asset.id, envaseLinesCount))
-                        .flatMap(({ step, stepIdx, batch, recipe, recipeColorOb }) => {
-                          const start = new Date(step.startDateTime);
-                          const end = new Date(step.endDateTime);
-
-                          const blocks: React.ReactNode[] = [];
-
-                          // Render Main Step Execution Block
-                          if (!(end <= timelineStart || start >= timelineEnd)) {
                             const vStart = start < timelineStart ? timelineStart : start;
                             const vEnd = end > timelineEnd ? timelineEnd : end;
 
@@ -1656,158 +1975,377 @@ function GanttTimeline({
                             const leftPx = leftHours * hourWidth;
                             const widthPx = durHours * hourWidth;
 
-                            // Conflict check with setup times
-                            const stepSetup = getEffectiveSetupHours(setupTimes, step.scaleType);
-                            const e1Setup = end.getTime() + stepSetup * 60 * 60 * 1000;
-
-                            const hasPrevOverlap = preventatives.some(p => 
-                              normalizeAssetId(p.assetId, envaseLinesCount) === normalizeAssetId(asset.id, envaseLinesCount) && 
-                              start.getTime() < new Date(p.endDateTime).getTime() && 
-                              new Date(p.startDateTime).getTime() < e1Setup
-                            );
-
-                            const hasBatchOverlap = batches.some(b => 
-                              b.id !== batch.id && 
-                              b.steps.some((st, stIdx) => {
-                                if (b.isContaminated && stIdx === b.contaminatedStepIndex) return false;
-                                if (normalizeAssetId(st.assetId, envaseLinesCount) !== normalizeAssetId(asset.id, envaseLinesCount)) return false;
-                                const s2 = new Date(st.startDateTime).getTime();
-                                const e2 = new Date(st.endDateTime).getTime();
-                                const setup2 = getEffectiveSetupHours(setupTimes, st.scaleType);
-                                const e2Setup = e2 + setup2 * 60 * 60 * 1000;
-                                return start.getTime() < e2Setup && s2 < e1Setup;
-                              })
-                            );
-
-                            const displayConflict = hasPrevOverlap || hasBatchOverlap;
-
-                            const isStepContaminated = batch.isContaminated && stepIdx === batch.contaminatedStepIndex;
-                            const isStepColliding = !isStepContaminated && displayConflict;
-
-                            const isHighlightedMatch = highlightedBatchId === batch.id && highlightedStepIndex === stepIdx;
-
-                            const calculatedBgClass = isStepContaminated
-                              ? 'bg-slate-700 border-slate-900 text-slate-300'
-                              : isStepColliding
-                              ? 'bg-rose-600 border-rose-800 text-white animate-pulse'
-                              : `${recipeColorOb.bg} ${recipeColorOb.border} text-white`;
-
-                            const highlightEffectClass = isHighlightedMatch
-                              ? 'ring-4 ring-red-500 border-2 border-red-600 shadow-2xl scale-105 z-40 animate-pulse'
-                              : 'hover:shadow hover:-translate-y-0.5 z-10';
-
-                            const extraStyles: React.CSSProperties = {};
-                            if (isStepContaminated) {
-                              extraStyles.backgroundImage = 'repeating-linear-gradient(45deg, #334155, #334155 8px, #475569 8px, #475569 16px)';
-                            }
-
-                            const startTimeFormatted = `${String(start.getHours()).padStart(2, '0')}:${String(start.getMinutes()).padStart(2, '0')}h`;
-                            const stepStartFull = formatFullDate(step.startDateTime);
-                            const stepEndFull = formatFullDate(step.endDateTime);
-
-                            blocks.push(
+                            return (
                               <button
-                                key={`${batch.id}-${stepIdx}`}
-                                id={`gantt-step-block-${batch.id}-${stepIdx}`}
-                                onClick={() => setSelectedBlock({ 
-                                  type: 'batch-step', 
-                                  batch, 
-                                  product: recipe, 
-                                  stepIndex: stepIdx,
-                                  asset
-                                })}
-                                title={`Lote ${batch.lotNumber} - ${recipe?.name || 'Bio-Lote'}\nEtapa: ${step.scaleType}\nInício (${stepIdx === 0 ? 'Inoculação' : 'Etapa'}): ${stepStartFull}\nPrevisão Término: ${stepEndFull}`}
-                                className={`absolute h-[38px] rounded border shadow-2xs transition-all text-left px-2 py-1 flex flex-col justify-center cursor-pointer overflow-visible ${calculatedBgClass} ${highlightEffectClass}`}
+                                key={prev.id}
+                                onClick={() => setSelectedBlock({ type: 'preventative', preventative: prev, asset })}
+                                className={`absolute h-[36px] rounded-lg text-amber-300 border border-amber-500/60 z-20 flex items-center gap-1.5 justify-start px-2.5 py-0.5 hover:brightness-110 hover:shadow-md transition-all text-left cursor-pointer overflow-hidden ${
+                                  hoveredStepInfo ? 'opacity-40' : ''
+                                }`}
                                 style={{
                                   left: `${leftPx}px`,
-                                  width: `${widthPx}px`,
-                                  ...extraStyles
+                                  width: `${Math.max(widthPx, 6)}px`,
+                                  backgroundImage: 'repeating-linear-gradient(-45deg, #1c1917, #1c1917 7px, #292524 7px, #292524 14px)'
                                 }}
+                                title={`MANUTENÇÃO PREVENTIVA: ${prev.description}\n${formatFullDate(prev.startDateTime)} até ${formatFullDate(prev.endDateTime)}`}
                               >
-                                {/* CÍRCULO VERMELHO PULSANTE DE ALTA VISIBILIDADE NA ORDEM ENCONTRADA */}
-                                {isHighlightedMatch && (
-                                  <div className="absolute -top-3 -right-2.5 z-50 pointer-events-none flex items-center justify-center">
-                                    <span className="relative flex h-6 w-6 items-center justify-center">
-                                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-500 opacity-75"></span>
-                                      <span className="relative inline-flex rounded-full h-6 w-6 bg-red-600 border-2 border-white text-white items-center justify-center shadow-2xl font-black text-[10px]">
-                                        🔴
-                                      </span>
-                                    </span>
-                                  </div>
-                                )}
-
-                                <div className="flex items-center justify-between w-full gap-1">
-                                  <span className="font-black text-[9px] tracking-tight leading-none font-mono truncate">
-                                    [{step.durationHours}h] {batch.lotNumber} <span className="text-amber-300 font-extrabold ml-0.5">• {startTimeFormatted}</span>
-                                  </span>
-                                  {isHighlightedMatch ? (
-                                    <span className="text-[8px] bg-red-600 text-white font-mono font-black px-1.5 py-0.5 rounded-full flex items-center gap-0.5 shadow-md animate-pulse shrink-0 border border-white">
-                                      🔴 ENCONTRADO
-                                    </span>
-                                  ) : isStepContaminated ? (
-                                    <span className="text-[8px] bg-slate-950 text-rose-400 rounded font-bold px-1 select-none font-mono shrink-0">
-                                      🚫 CONTAMINADO
-                                    </span>
-                                  ) : isStepColliding ? (
-                                    <span className="text-[8px] bg-yellow-400 text-slate-950 rounded font-bold px-1 select-none font-mono shrink-0" title="COLISÃO DE CRONOGRAMA POR ATRASO!">
-                                      ⚠️ COLISÃO ATRASO
-                                    </span>
-                                  ) : displayConflict ? (
-                                    <span className="text-[9px] bg-rose-600 text-white rounded font-bold px-1 py-0.5 select-none shrink-0" title="CONFLITO DE AGENDAMENTO!">
-                                      ⚠️ CONFLITO
-                                    </span>
-                                  ) : null}
-                                </div>
-                                <div className="text-[10px] font-extrabold truncate w-full tracking-tighter opacity-95">
-                                  {recipe?.name || 'Bio-Lote'}
+                                <Lock size={11} className="text-amber-400 shrink-0" />
+                                <div className="truncate text-[9px] uppercase tracking-wider font-extrabold font-mono w-full">
+                                  PREVENTIVA: {prev.description}
                                 </div>
                               </button>
                             );
-                          }
+                          })}
 
-                          // Render Setup Block right after the step ends, if setupTime > 0
-                          const setupTime = getEffectiveSetupHours(setupTimes, step.scaleType);
-                          if (setupTime > 0) {
-                            const setupStart = end;
-                            const setupEnd = new Date(setupStart.getTime() + setupTime * 60 * 60 * 1000);
+                        {/* BATCH STEP BLOCKS (Specular APS Bars + Cascade Route Highlight + Coupled Setup/CIP Tail) */}
+                        {batches.flatMap((batch) => {
+                          const recipe = recipes.find(r => r.id === batch.productId);
+                          const recipeColorOb = COLOR_OPTIONS.find(o => o.value === recipe?.color) || COLOR_OPTIONS[0];
+                          const isHoveredCascadeBatch = hoveredStepInfo?.batch.id === batch.id;
+                          const isDimmedByOtherHover = Boolean(hoveredStepInfo && hoveredStepInfo.batch.id !== batch.id);
 
-                            if (!(setupEnd <= timelineStart || setupStart >= timelineEnd)) {
-                              const vSetupStart = setupStart < timelineStart ? timelineStart : setupStart;
-                              const vSetupEnd = setupEnd > timelineEnd ? timelineEnd : setupEnd;
+                          return batch.steps
+                            .map((step, stepIdx) => ({ step, stepIdx, batch, recipe, recipeColorOb }))
+                            .filter(({ step }) => isAssetMatch(step.assetId, asset.id, envaseLinesCount))
+                            .flatMap(({ step, stepIdx, batch, recipe, recipeColorOb }) => {
+                              const start = new Date(step.startDateTime);
+                              const end = new Date(step.endDateTime);
+                              const stepSetup = getEffectiveSetupHours(setupTimes, step.scaleType);
 
-                              const setupLeftHours = (vSetupStart.getTime() - timelineStart.getTime()) / (1000 * 60 * 60);
-                              const setupDurHours = (vSetupEnd.getTime() - vSetupStart.getTime()) / (1000 * 60 * 60);
+                              const blocks: React.ReactNode[] = [];
 
-                              const setupLeftPx = setupLeftHours * hourWidth;
-                              const setupWidthPx = setupDurHours * hourWidth;
+                              // Render Main Step Execution Block
+                              if (!(end <= timelineStart || start >= timelineEnd)) {
+                                const vStart = start < timelineStart ? timelineStart : start;
+                                const vEnd = end > timelineEnd ? timelineEnd : end;
 
-                              blocks.push(
-                                <div
-                                  key={`${batch.id}-${stepIdx}-setup`}
-                                  className="absolute h-[34px] rounded border border-dashed border-slate-300 bg-slate-100 flex items-center justify-center text-slate-400 font-mono font-bold text-[8px] uppercase select-none z-10 opacity-80"
-                                  style={{
-                                    left: `${setupLeftPx}px`,
-                                    width: `${setupWidthPx}px`,
-                                  }}
-                                  title={`Tempo de Setup / CIP pós lote: ${setupTime}h`}
-                                >
-                                  SETUP {setupTime}h
-                                </div>
-                              );
-                            }
-                          }
+                                const leftHours = (vStart.getTime() - timelineStart.getTime()) / (1000 * 60 * 60);
+                                const durHours = (vEnd.getTime() - vStart.getTime()) / (1000 * 60 * 60);
 
-                          return blocks;
-                        });
-                    })}
+                                const leftPx = leftHours * hourWidth;
+                                const widthPx = durHours * hourWidth;
 
-                  </div>
-                );
-              })}
+                                const e1Setup = end.getTime() + stepSetup * 60 * 60 * 1000;
+
+                                const hasPrevOverlap = preventatives.some(p => 
+                                  normalizeAssetId(p.assetId, envaseLinesCount) === normalizeAssetId(asset.id, envaseLinesCount) && 
+                                  start.getTime() < new Date(p.endDateTime).getTime() && 
+                                  new Date(p.startDateTime).getTime() < e1Setup
+                                );
+
+                                const hasBatchOverlap = batches.some(b => 
+                                  b.id !== batch.id && 
+                                  b.steps.some((st, stIdx) => {
+                                    if (b.isContaminated && stIdx === b.contaminatedStepIndex) return false;
+                                    if (normalizeAssetId(st.assetId, envaseLinesCount) !== normalizeAssetId(asset.id, envaseLinesCount)) return false;
+                                    const s2 = new Date(st.startDateTime).getTime();
+                                    const e2 = new Date(st.endDateTime).getTime();
+                                    const setup2 = getEffectiveSetupHours(setupTimes, st.scaleType);
+                                    const e2Setup = e2 + setup2 * 60 * 60 * 1000;
+                                    return start.getTime() < e2Setup && s2 < e1Setup;
+                                  })
+                                );
+
+                                const displayConflict = hasPrevOverlap || hasBatchOverlap;
+                                const isStepContaminated = Boolean(batch.isContaminated && stepIdx === batch.contaminatedStepIndex);
+                                const isStepColliding = !isStepContaminated && displayConflict;
+                                const isHighlightedMatch = highlightedBatchId === batch.id && highlightedStepIndex === stepIdx;
+
+                                const calculatedBgClass = isStepContaminated
+                                  ? 'bg-slate-700 border-slate-800 text-slate-300'
+                                  : isStepColliding
+                                  ? 'bg-rose-600 border-rose-400 text-white ring-2 ring-rose-400/70'
+                                  : `${recipeColorOb.bg} ${recipeColorOb.border} text-white`;
+
+                                const cascadeStateClass = isHighlightedMatch
+                                  ? 'ring-4 ring-rose-500 border-2 border-white shadow-2xl scale-[1.03] z-40'
+                                  : isHoveredCascadeBatch
+                                  ? 'ring-2 ring-white shadow-[0_0_20px_rgba(56,189,248,0.45)] brightness-110 -translate-y-0.5 z-30'
+                                  : isDimmedByOtherHover
+                                  ? 'opacity-30 z-10'
+                                  : 'hover:shadow-md hover:-translate-y-0.5 z-10';
+
+                                const extraStyles: React.CSSProperties = {
+                                  boxShadow: isStepContaminated
+                                    ? undefined
+                                    : 'inset 0 1px 0 rgba(255,255,255,0.35), 0 4px 10px -2px rgba(0,0,0,0.35)'
+                                };
+                                if (isStepContaminated) {
+                                  extraStyles.backgroundImage = 'repeating-linear-gradient(45deg, #334155, #334155 8px, #475569 8px, #475569 16px)';
+                                } else {
+                                  extraStyles.backgroundImage = 'linear-gradient(180deg, rgba(255,255,255,0.16) 0%, rgba(0,0,0,0.12) 100%)';
+                                }
+
+                                const startTimeFormatted = `${String(start.getHours()).padStart(2, '0')}:${String(start.getMinutes()).padStart(2, '0')}h`;
+
+                                blocks.push(
+                                  <button
+                                    key={`${batch.id}-${stepIdx}`}
+                                    id={`gantt-step-block-${batch.id}-${stepIdx}`}
+                                    onClick={() => {
+                                      if (didDragRef.current) return;
+                                      setHoveredStepInfo(null);
+                                      setSelectedBlock({ 
+                                        type: 'batch-step', 
+                                        batch, 
+                                        product: recipe, 
+                                        stepIndex: stepIdx,
+                                        asset
+                                      });
+                                    }}
+                                    onMouseEnter={(e) => {
+                                      if (isDraggingCanvasRef.current) return;
+                                      setHoveredStepInfo({
+                                        batch,
+                                        step,
+                                        stepIndex: stepIdx,
+                                        recipe,
+                                        asset,
+                                        setupHours: stepSetup,
+                                        isConflict: isStepColliding,
+                                        clientX: e.clientX,
+                                        clientY: e.clientY
+                                      });
+                                    }}
+                                    onMouseMove={(e) => {
+                                      if (isDraggingCanvasRef.current) return;
+                                      setHoveredStepInfo(prev => prev && prev.batch.id === batch.id && prev.stepIndex === stepIdx
+                                        ? { ...prev, clientX: e.clientX, clientY: e.clientY }
+                                        : prev
+                                      );
+                                    }}
+                                    onMouseLeave={() => {
+                                      setHoveredStepInfo(prev => (prev && prev.batch.id === batch.id && prev.stepIndex === stepIdx ? null : prev));
+                                    }}
+                                    className={`absolute h-[38px] ${stepSetup > 0 ? 'rounded-l-lg rounded-r-xs' : 'rounded-lg'} border transition-all duration-150 text-left px-2 py-1 flex flex-col justify-center cursor-pointer overflow-visible ${calculatedBgClass} ${cascadeStateClass}`}
+                                    style={{
+                                      left: `${leftPx}px`,
+                                      width: `${Math.max(widthPx, 6)}px`,
+                                      ...extraStyles
+                                    }}
+                                  >
+                                    {/* High-visibility search match pin */}
+                                    {isHighlightedMatch && (
+                                      <div className="absolute -top-2.5 -right-2 z-50 pointer-events-none flex items-center justify-center">
+                                        <span className="relative flex h-5 w-5 items-center justify-center">
+                                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-500 opacity-75"></span>
+                                          <span className="relative inline-flex rounded-full h-5 w-5 bg-rose-600 border-2 border-white text-white items-center justify-center shadow-xl">
+                                            <Search size={10} />
+                                          </span>
+                                        </span>
+                                      </div>
+                                    )}
+
+                                    <div className="flex items-center justify-between w-full gap-1 overflow-hidden">
+                                      <span className="font-black text-[9px] tracking-tight leading-none font-mono truncate drop-shadow-2xs">
+                                        [{step.durationHours}h] {batch.lotNumber} <span className="text-amber-200 font-extrabold ml-0.5">• {startTimeFormatted}</span>
+                                      </span>
+                                      {isHighlightedMatch ? (
+                                        <span className="text-[8px] bg-rose-600 text-white font-mono font-black px-1.5 py-0.5 rounded-full flex items-center gap-0.5 shadow-md shrink-0 border border-white">
+                                          LOCALIZADO
+                                        </span>
+                                      ) : isStepContaminated ? (
+                                        <span className="text-[8px] bg-slate-950/90 text-rose-400 rounded font-bold px-1 select-none font-mono shrink-0 flex items-center gap-0.5">
+                                          <Ban size={8} /> CONTAM.
+                                        </span>
+                                      ) : isStepColliding ? (
+                                        <span className="text-[8px] bg-amber-300 text-slate-950 rounded font-black px-1 select-none font-mono shrink-0 flex items-center gap-0.5">
+                                          <AlertTriangle size={8} /> COLISÃO
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                    <div className="text-[10px] font-extrabold truncate w-full tracking-tight opacity-95 drop-shadow-2xs">
+                                      {recipe?.name || 'Bio-Lote'}
+                                    </div>
+                                  </button>
+                                );
+                              }
+
+                              // Render Coupled Setup / CIP Tail right after the step ends
+                              if (stepSetup > 0 && !(batch.isContaminated && stepIdx === batch.contaminatedStepIndex)) {
+                                const setupStart = end;
+                                const setupEnd = new Date(setupStart.getTime() + stepSetup * 60 * 60 * 1000);
+
+                                if (!(setupEnd <= timelineStart || setupStart >= timelineEnd)) {
+                                  const vSetupStart = setupStart < timelineStart ? timelineStart : setupStart;
+                                  const vSetupEnd = setupEnd > timelineEnd ? timelineEnd : setupEnd;
+
+                                  const setupLeftHours = (vSetupStart.getTime() - timelineStart.getTime()) / (1000 * 60 * 60);
+                                  const setupDurHours = (vSetupEnd.getTime() - vSetupStart.getTime()) / (1000 * 60 * 60);
+
+                                  const setupLeftPx = setupLeftHours * hourWidth;
+                                  const setupWidthPx = setupDurHours * hourWidth;
+
+                                  blocks.push(
+                                    <div
+                                      key={`${batch.id}-${stepIdx}-setup`}
+                                      className={`absolute h-[32px] rounded-r-md border-y border-r flex items-center justify-center font-mono font-extrabold text-[8px] uppercase select-none pointer-events-none transition-opacity duration-150 overflow-hidden ${
+                                        tintedGlass
+                                          ? 'border-cyan-400/35 text-cyan-200/80'
+                                          : 'border-slate-400/60 text-slate-600'
+                                      } ${
+                                        isHoveredCascadeBatch
+                                          ? 'z-25 opacity-100 ring-1 ring-cyan-300/60'
+                                          : isDimmedByOtherHover
+                                          ? 'opacity-20 z-[5]'
+                                          : 'opacity-85 z-[9]'
+                                      }`}
+                                      style={{
+                                        left: `${setupLeftPx}px`,
+                                        width: `${Math.max(setupWidthPx, 3)}px`,
+                                        backgroundImage: tintedGlass
+                                          ? 'repeating-linear-gradient(-45deg, rgba(14, 116, 144, 0.28), rgba(14, 116, 144, 0.28) 4px, rgba(15, 23, 42, 0.55) 4px, rgba(15, 23, 42, 0.55) 8px)'
+                                          : 'repeating-linear-gradient(-45deg, rgba(203, 213, 225, 0.65), rgba(203, 213, 225, 0.65) 4px, rgba(241, 245, 249, 0.85) 4px, rgba(241, 245, 249, 0.85) 8px)'
+                                      }}
+                                    >
+                                      {setupWidthPx >= 36 ? `CIP ${stepSetup}h` : ''}
+                                    </div>
+                                  );
+                                }
+                              }
+
+                              return blocks;
+                            });
+                        })}
+
+                      </div>
+                    );
+                  })}
+                </React.Fragment>
+              ))}
             </div>
           </div>
         </div>
       </div>
+    </div>
+  );
+
+  return (
+    <>
+      {isFullscreen && typeof document !== 'undefined' ? (
+        <>
+          <div className="p-4 rounded-xl border border-slate-200 bg-white text-xs text-slate-500 flex items-center justify-between">
+            <span>Cronograma expandido em modo <strong>Sala de Controle (Tela Cheia)</strong>.</span>
+            <button
+              type="button"
+              onClick={() => setIsFullscreen(false)}
+              className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-bold cursor-pointer"
+            >
+              Restaurar Visualização
+            </button>
+          </div>
+          {createPortal(
+            <div className={`bacterial-gantt-portal ${tintedGlass ? 'aptis-mode-dark' : 'aptis-mode-light'}`}>
+              <div
+                id="bacterial-gantt-root"
+                className={`fixed inset-0 z-[9970] overflow-y-auto p-3 sm:p-5 font-sans ${
+                  tintedGlass
+                    ? 'bg-[#060913] text-slate-100'
+                    : 'bg-[#eef2f7] text-slate-900'
+                }`}
+              >
+                <main className="max-w-[1920px] mx-auto">
+                  {ganttWorkspaceJsx}
+                </main>
+              </div>
+            </div>,
+            document.body
+          )}
+        </>
+      ) : (
+        ganttWorkspaceJsx
+      )}
+
+      {/* INSTANT RICH HOVER CARD (Pillar 3) */}
+      {hoveredStepInfo && !selectedBlock && !quickScheduleData && typeof document !== 'undefined' && (() => {
+        const { batch, step, stepIndex, recipe, asset, setupHours, isConflict, clientX, clientY } = hoveredStepInfo;
+        const colorOb = COLOR_OPTIONS.find(o => o.value === recipe?.color) || COLOR_OPTIONS[0];
+        const isContam = Boolean(batch.isContaminated && stepIndex === batch.contaminatedStepIndex);
+        const batchYieldLiters = isContam ? 0 : getBatchYield(batch, recipe, customAssets || envaseLinesCount);
+        const stageOp = step.opNumber || `${batch.lotNumber}-${step.scaleType}`;
+
+        const maxLeft = typeof window !== 'undefined' ? window.innerWidth - 332 : clientX + 16;
+        const maxTop = typeof window !== 'undefined' ? window.innerHeight - 235 : clientY + 16;
+        const left = Math.max(12, Math.min(clientX + 16, maxLeft));
+        const top = Math.max(12, Math.min(clientY + 18, maxTop));
+
+        return createPortal(
+          <div
+            className="fixed z-[10010] pointer-events-none w-80 rounded-2xl border p-3.5 shadow-2xl backdrop-blur-2xl font-sans transition-opacity duration-75"
+            style={{
+              left: `${left}px`,
+              top: `${top}px`,
+              background: tintedGlass
+                ? 'linear-gradient(155deg, rgba(15, 23, 42, 0.96) 0%, rgba(8, 13, 26, 0.98) 100%)'
+                : 'linear-gradient(155deg, rgba(255, 255, 255, 0.98) 0%, rgba(248, 250, 252, 0.96) 100%)',
+              borderColor: tintedGlass ? 'rgba(255, 255, 255, 0.16)' : '#cbd5e1',
+              color: tintedGlass ? '#f8fafc' : '#0f172a'
+            }}
+          >
+            <div className="flex items-start justify-between gap-2 pb-2 border-b" style={{ borderColor: tintedGlass ? 'rgba(255,255,255,0.1)' : '#e2e8f0' }}>
+              <div className="flex items-center gap-2 min-w-0">
+                <span className={`w-3 h-3 rounded-full ${colorOb.bg} shrink-0 shadow-xs`} />
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold truncate leading-tight">
+                    {recipe?.name || 'Bio-Lote'}
+                  </p>
+                  <p className={`text-[10px] font-mono font-bold ${tintedGlass ? 'text-cyan-300' : 'text-indigo-600'}`}>
+                    Lote {batch.lotNumber} • Estágio {stepIndex + 1}/{batch.steps.length}
+                  </p>
+                </div>
+              </div>
+              <span className={`text-[10px] font-mono font-extrabold px-2 py-0.5 rounded-md border shrink-0 ${
+                isContam
+                  ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                  : isConflict
+                  ? 'bg-amber-400 text-slate-950 border-amber-500'
+                  : tintedGlass
+                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35'
+                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+              }`}>
+                {isContam ? 'CONTAM.' : isConflict ? 'COLISÃO' : `${batchYieldLiters.toLocaleString('pt-BR')} L`}
+              </span>
+            </div>
+
+            <div className="py-2 space-y-1.5 text-[10px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className={tintedGlass ? 'text-slate-400 font-semibold' : 'text-slate-500 font-semibold'}>Equipamento:</span>
+                <span className="font-bold truncate">{asset.name} ({step.scaleType})</span>
+              </div>
+              <div className="flex items-center justify-between gap-2 font-mono">
+                <span className={tintedGlass ? 'text-slate-400 font-sans font-semibold' : 'text-slate-500 font-sans font-semibold'}>OP da Etapa:</span>
+                <span className="font-extrabold">{stageOp}</span>
+              </div>
+              {step.parentOpNumber && (
+                <div className="flex items-center justify-between gap-2 font-mono">
+                  <span className={tintedGlass ? 'text-slate-400 font-sans font-semibold' : 'text-slate-500 font-sans font-semibold'}>OP Consumida:</span>
+                  <span className={tintedGlass ? 'text-emerald-300 font-bold' : 'text-emerald-700 font-bold'}>{step.parentOpNumber}</span>
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-2 font-mono">
+                <span className={tintedGlass ? 'text-slate-400 font-sans font-semibold' : 'text-slate-500 font-sans font-semibold'}>Entrada:</span>
+                <span className="font-bold">{formatFullDate(step.startDateTime)}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2 font-mono">
+                <span className={tintedGlass ? 'text-slate-400 font-sans font-semibold' : 'text-slate-500 font-sans font-semibold'}>Saída:</span>
+                <span className="font-bold">{formatFullDate(step.endDateTime)}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2 font-mono">
+                <span className={tintedGlass ? 'text-slate-400 font-sans font-semibold' : 'text-slate-500 font-sans font-semibold'}>Processo + CIP:</span>
+                <span className="font-extrabold">{step.durationHours}h + {setupHours}h Setup</span>
+              </div>
+            </div>
+
+            <div className={`pt-1.5 border-t text-[9px] font-semibold flex items-center justify-between ${
+              tintedGlass ? 'border-white/10 text-slate-400' : 'border-slate-200 text-slate-500'
+            }`}>
+              <span>Rota completa destacada no Gantt</span>
+              <span className={tintedGlass ? 'text-cyan-300 font-bold' : 'text-indigo-600 font-bold'}>Clique para intervir</span>
+            </div>
+          </div>,
+          document.body
+        );
+      })()}
 
       {/* INSPECTION OVERLAY PANEL MODAL / DETAIL DRAWER */}
       {selectedBlock && typeof document !== 'undefined' && createPortal(
@@ -1962,8 +2500,8 @@ function GanttTimeline({
                                   OP Etapa: <strong>{st.opNumber || `${selectedBlock.batch?.lotNumber || ''}-${st.scaleType}`}</strong>
                                 </span>
                                 {st.parentOpNumber && (
-                                  <span className={isCurrent ? "text-emerald-300 font-medium" : "text-slate-500 font-medium"} title="Ordem da etapa anterior consumida/empenhada nesta escala">
-                                    🔗 Consumiu: {st.parentOpNumber}
+                                  <span className={`flex items-center gap-1 ${isCurrent ? "text-emerald-300 font-medium" : "text-slate-500 font-medium"}`} title="Ordem da etapa anterior consumida/empenhada nesta escala">
+                                    <Link2 size={10} /> Consumiu: {st.parentOpNumber}
                                   </span>
                                 )}
                               </div>
@@ -1983,7 +2521,7 @@ function GanttTimeline({
                       {selectedBlock.batch.isContaminated ? (
                         <div className="p-3 bg-slate-100 rounded-xl border border-slate-300 space-y-2 text-slate-700">
                           <div className="flex items-center gap-1.5 text-rose-600 font-extrabold text-[10px] uppercase tracking-widest">
-                            🚫 Lote Interrompido por Contaminação
+                            <Ban size={13} /> Lote Interrompido por Contaminação
                           </div>
                           <p className="text-[10px] leading-relaxed">
                             Este lote foi congelado no estágio <span className="font-bold">{selectedBlock.batch.steps[selectedBlock.batch.contaminatedStepIndex ?? 0]?.scaleType}</span>.
@@ -1999,41 +2537,43 @@ function GanttTimeline({
                             <button 
                               type="button"
                               onClick={() => setDeviationMode(deviationMode === 'delay' ? 'none' : 'delay')}
-                              className={`flex-1 px-2.5 py-2 rounded-lg font-bold text-[9px] uppercase border transition-all cursor-pointer ${
+                              className={`flex-1 px-2.5 py-2 rounded-lg font-bold text-[9px] uppercase border transition-all cursor-pointer flex items-center justify-center gap-1 ${
                                 deviationMode === 'delay' 
                                   ? 'bg-amber-500 text-slate-950 border-amber-600 shadow-sm' 
                                   : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                               }`}
                             >
-                              ⏱️ Ajustar Horário
+                              <Timer size={12} /> Ajustar Horário
                             </button>
                             <button 
                               type="button"
                               onClick={() => setDeviationMode(deviationMode === 'route-swap' ? 'none' : 'route-swap')}
-                              className={`flex-1 px-2.5 py-2 rounded-lg font-bold text-[9px] uppercase border transition-all cursor-pointer ${
+                              className={`flex-1 px-2.5 py-2 rounded-lg font-bold text-[9px] uppercase border transition-all cursor-pointer flex items-center justify-center gap-1 ${
                                 deviationMode === 'route-swap' 
                                   ? 'bg-indigo-600 text-white border-indigo-700 shadow-sm' 
                                   : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                               }`}
                             >
-                              🔀 Trocar Vaso
+                              <ArrowLeftRight size={12} /> Trocar Vaso
                             </button>
                             <button 
                               type="button"
                               onClick={() => setDeviationMode(deviationMode === 'contamination' ? 'none' : 'contamination')}
-                              className={`flex-1 px-2.5 py-2 rounded-lg font-bold text-[9px] uppercase border transition-all cursor-pointer ${
+                              className={`flex-1 px-2.5 py-2 rounded-lg font-bold text-[9px] uppercase border transition-all cursor-pointer flex items-center justify-center gap-1 ${
                                 deviationMode === 'contamination' 
                                   ? 'bg-rose-600 text-white border-rose-700 shadow-sm' 
                                   : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                               }`}
                             >
-                              ☣️ Contaminar
+                              <Biohazard size={12} /> Contaminar
                             </button>
                           </div>
 
                           {deviationMode === 'delay' && (
                             <div className="space-y-3 p-3.5 bg-amber-50/50 rounded-xl border border-amber-200 text-xs animate-fadeIn">
-                              <span className="font-extrabold text-amber-800 uppercase text-[9px] tracking-wide block">⏱️ Ajustar Horário / Registrar Atraso</span>
+                              <span className="font-extrabold text-amber-800 uppercase text-[9px] tracking-wide flex items-center gap-1">
+                                <Timer size={12} /> Ajustar Horário / Registrar Atraso
+                              </span>
                               
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                 <div>
@@ -2108,7 +2648,9 @@ function GanttTimeline({
 
                           {deviationMode === 'route-swap' && (
                             <div className="space-y-3 p-3.5 bg-indigo-50/50 rounded-xl border border-indigo-200 text-xs animate-fadeIn">
-                              <span className="font-extrabold text-indigo-900 uppercase text-[9px] tracking-wide block">🔀 Troca de Rota / Realocação de Vaso</span>
+                              <span className="font-extrabold text-indigo-900 uppercase text-[9px] tracking-wide flex items-center gap-1">
+                                <ArrowLeftRight size={12} /> Troca de Rota / Realocação de Vaso
+                              </span>
 
                               <div>
                                 <label className="text-[9px] font-bold text-slate-500 uppercase tracking-tight block">Escolha Novo Equipamento Compatível ({selectedBlock.batch.steps[selectedBlock.stepIndex].scaleType})</label>
@@ -2130,7 +2672,7 @@ function GanttTimeline({
                                     );
                                     return (
                                       <option key={a.id} value={a.id}>
-                                        {a.name} {overlap ? '⚠️ (OCUPADO)' : '✅ (DISPONÍVEL)'}
+                                        {a.name} {overlap ? '(OCUPADO)' : '(DISPONÍVEL)'}
                                       </option>
                                     );
                                   })}
@@ -2177,7 +2719,9 @@ function GanttTimeline({
 
                           {deviationMode === 'contamination' && (
                             <div className="space-y-3 p-3.5 bg-rose-50/70 rounded-xl border border-rose-200 text-xs animate-fadeIn text-slate-800">
-                              <span className="font-extrabold text-rose-900 uppercase text-[9px] tracking-wide block">☣️ Declarar Contaminação do Lote</span>
+                              <span className="font-extrabold text-rose-900 uppercase text-[9px] tracking-wide flex items-center gap-1">
+                                <Biohazard size={12} /> Declarar Contaminação do Lote
+                              </span>
                               <p className="text-[10px] text-rose-600 leading-relaxed font-semibold">
                                 Atenção: Ao registrar contaminação, este lote será <strong className="text-rose-700">congelado definitivamente no estágio atual</strong>. Todas as etapas posteriores agendadas em reatores/envase serão deletadas imediatamente, abrindo espaço para novos agendamentos da planta!
                               </p>
@@ -2213,9 +2757,9 @@ function GanttTimeline({
                                 type="button"
                                 onClick={handleApplyContamination}
                                 disabled={!deviationReason || !deviationNotes.trim()}
-                                className="w-full bg-rose-600 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold py-2 rounded-lg text-xs transition-colors cursor-pointer"
+                                className="w-full bg-rose-600 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold py-2 rounded-lg text-xs transition-colors cursor-pointer flex items-center justify-center gap-1.5"
                               >
-                                Interromper e Declarar Contaminação ☣️
+                                <Biohazard size={14} /> Interromper e Declarar Contaminação
                               </button>
                             </div>
                           )}
@@ -2229,10 +2773,18 @@ function GanttTimeline({
                         Ref: {selectedBlock.batch.id.slice(0, 8)}
                       </span>
                       <button
-                        onClick={() => {
-                          if (confirm(`Deseja realmente apagar e desprogramar o lote completo ${selectedBlock.batch?.lotNumber}?`)) {
+                        onClick={async () => {
+                          const lotNum = selectedBlock.batch?.lotNumber || '';
+                          const accepted = await confirmAction({
+                            title: `Desprogramar Lote ${lotNum}`,
+                            description: `Deseja realmente apagar e desprogramar todas as etapas do lote ${lotNum} do cronograma?`,
+                            confirmLabel: 'Desprogramar Lote',
+                            variant: 'danger'
+                          });
+                          if (accepted) {
                             onDeleteBatch(selectedBlock.batch?.id || '');
                             setSelectedBlock(null);
+                            notify(`Lote ${lotNum} removido do cronograma.`, 'info', 'Lote desprogramado');
                           }
                         }}
                         className="flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-100 rounded-lg text-[11px] font-bold transition-colors cursor-pointer"
@@ -2276,10 +2828,18 @@ function GanttTimeline({
 
                     <div className="pt-4 border-t border-slate-200 flex justify-end">
                       <button
-                        onClick={() => {
-                          if (confirm(`Remover bloqueio do ativo ${selectedBlock.asset?.name}?`)) {
+                        onClick={async () => {
+                          const assetLabel = selectedBlock.asset?.name || 'ativo';
+                          const accepted = await confirmAction({
+                            title: `Liberar ${assetLabel}`,
+                            description: `Deseja encerrar e remover o bloqueio de manutenção preventiva em "${assetLabel}"?`,
+                            confirmLabel: 'Liberar Equipamento',
+                            variant: 'warning'
+                          });
+                          if (accepted) {
                             onDeletePreventative(selectedBlock.preventative?.id || '');
                             setSelectedBlock(null);
+                            notify(`Bloqueio preventivo removido de ${assetLabel}.`, 'success', 'Equipamento liberado');
                           }
                         }}
                         className="flex items-center gap-1.5 px-4 py-2 bg-stone-900 text-amber-400 border border-stone-800 hover:bg-stone-800 rounded-lg font-semibold transition-colors cursor-pointer"
@@ -2299,37 +2859,39 @@ function GanttTimeline({
 
       {/* FLOATING ACTION ALARMS FOR DELAY COLLISIONS */}
       {conflictingStepsList.length > 0 && dismissedCollisionKey !== collisionSignature && typeof document !== 'undefined' && createPortal(
-        <div 
-          className="fixed bottom-6 right-6 z-[9990] max-w-sm bg-rose-50 border-2 border-rose-500 rounded-2xl p-4 shadow-2xl font-sans" 
-          id="collision-floating-alert"
-        >
-          <div className="flex items-start gap-3">
-            <div className="bg-rose-500 text-white rounded-lg p-1.5 shrink-0">
-              <AlertTriangle size={18} />
-            </div>
-            <div className="space-y-1.5 flex-1 min-w-0">
-              <div className="flex items-start justify-between gap-2">
-                <h4 className="font-extrabold text-xs text-rose-800 uppercase tracking-wider">Colisão de Agendamento por Atraso</h4>
-                <button
-                  type="button"
-                  onClick={() => setDismissedCollisionKey(collisionSignature)}
-                  className="text-rose-500 hover:text-rose-800 hover:bg-rose-200/70 p-1 rounded-lg transition-colors cursor-pointer shrink-0 -mt-1 -mr-1"
-                  title="Fechar aviso"
-                  aria-label="Fechar aviso de colisão"
-                >
-                  <X size={15} />
-                </button>
+        <div className={`bacterial-gantt-portal ${tintedGlass ? 'aptis-mode-dark' : 'aptis-mode-light'}`}>
+          <div 
+            className="fixed bottom-6 right-6 z-[9990] max-w-sm bg-rose-50 border-2 border-rose-500 rounded-2xl p-4 shadow-2xl font-sans" 
+            id="collision-floating-alert"
+          >
+            <div className="flex items-start gap-3">
+              <div className="bg-rose-500 text-white rounded-lg p-1.5 shrink-0">
+                <AlertTriangle size={18} />
               </div>
-              <p className="text-[10px] text-rose-600 leading-normal font-semibold">
-                O realinhamento/delay de lotes gerou sobreposição com outros lotes ou manutenções:
-              </p>
-              <div className="max-h-32 overflow-y-auto space-y-1.5 pt-1 pr-1 border-t border-rose-200 mt-1">
-                {conflictingStepsList.map((c, i) => (
-                  <div key={i} className="text-[9px] font-mono text-rose-700 bg-rose-100/50 p-2 rounded border border-rose-200">
-                    Lote <span className="font-extrabold">{c.batch.lotNumber}</span> • {c.step.scaleType}<br />
-                    no Ativo <span className="font-extrabold text-rose-800">{c.assetName}</span>
-                  </div>
-                ))}
+              <div className="space-y-1.5 flex-1 min-w-0">
+                <div className="flex items-start justify-between gap-2">
+                  <h4 className="font-extrabold text-xs text-rose-800 uppercase tracking-wider">Colisão de Agendamento por Atraso</h4>
+                  <button
+                    type="button"
+                    onClick={() => setDismissedCollisionKey(collisionSignature)}
+                    className="text-rose-500 hover:text-rose-800 hover:bg-rose-200/70 p-1 rounded-lg transition-colors cursor-pointer shrink-0 -mt-1 -mr-1"
+                    title="Fechar aviso"
+                    aria-label="Fechar aviso de colisão"
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+                <p className="text-[10px] text-rose-600 leading-normal font-semibold">
+                  O realinhamento/delay de lotes gerou sobreposição com outros lotes ou manutenções:
+                </p>
+                <div className="max-h-32 overflow-y-auto space-y-1.5 pt-1 pr-1 border-t border-rose-200 mt-1">
+                  {conflictingStepsList.map((c, i) => (
+                    <div key={i} className="text-[9px] font-mono text-rose-700 bg-rose-100/50 p-2 rounded border border-rose-200">
+                      Lote <span className="font-extrabold">{c.batch.lotNumber}</span> • {c.step.scaleType}<br />
+                      no Ativo <span className="font-extrabold text-rose-800">{c.assetName}</span>
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
           </div>
@@ -2391,11 +2953,14 @@ function GanttTimeline({
           )
           .filter(idx => idx >= 0);
 
-        const handleConfirmSchedule = () => {
+        const handleConfirmSchedule = async () => {
           if (conflictingPreviewIndices.length > 0) {
-            const ok = confirm(
-              `Atenção: ${conflictingPreviewIndices.length} etapa(s) desta rota colidem com lotes ou preventivas já programados (incluindo Setup/CIP). Deseja forçar o encaixe mesmo assim?`
-            );
+            const ok = await confirmAction({
+              title: 'Colisão de Ocupação Detectada',
+              description: `Atenção: ${conflictingPreviewIndices.length} etapa(s) desta rota colidem com lotes ou preventivas já programados (incluindo Setup/CIP). Deseja forçar o encaixe mesmo assim?`,
+              confirmLabel: 'Forçar Encaixe',
+              variant: 'warning'
+            });
             if (!ok) return;
           }
 
@@ -2415,6 +2980,7 @@ function GanttTimeline({
 
           onUpdateBatches([...batches, newBatch]);
           setQuickScheduleData(null);
+          notify(`Lote ${newBatchNumber} (${recipe.name}) programado diretamente no Gantt.`, 'success', 'Lote encaixado');
         };
 
         return createPortal(
@@ -2580,13 +3146,13 @@ function GanttTimeline({
                             <div className="flex items-center gap-2">
                               <span className="font-bold">{st.scaleType}</span>
                               {isAnchoredStep && (
-                                <span className="bg-amber-400 text-slate-950 text-[8px] font-black uppercase px-1 rounded">
-                                  📍 Vaso Clicado
+                                <span className="bg-amber-400 text-slate-950 text-[8px] font-black uppercase px-1.5 py-0.5 rounded flex items-center gap-0.5">
+                                  <MapPin size={9} /> Vaso Clicado
                                 </span>
                               )}
                               {hasStepConflict && (
-                                <span className="bg-rose-600 text-white text-[8px] font-black uppercase px-1 rounded">
-                                  ⚠️ Ocupado
+                                <span className="bg-rose-600 text-white text-[8px] font-black uppercase px-1.5 py-0.5 rounded flex items-center gap-0.5">
+                                  <AlertTriangle size={9} /> Ocupado
                                 </span>
                               )}
                             </div>
@@ -2619,7 +3185,7 @@ function GanttTimeline({
                     onClick={handleConfirmSchedule}
                     className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs shadow-md transition-all cursor-pointer flex items-center gap-1.5 hover:scale-[1.02] active:scale-[0.98]"
                   >
-                    <Sparkles size={15} /> 🚀 Confirmar e Encaixar Lote no Gantt
+                    <Sparkles size={15} /> Confirmar e Encaixar Lote no Gantt
                   </button>
                 </div>
               </div>
@@ -2683,13 +3249,19 @@ function GanttTimeline({
                           <div className="flex items-center gap-2">
                             <span className="font-bold text-sm font-mono text-slate-800">Safra {yr}</span>
                             {isCurrent && (
-                              <span className="px-2 py-0.5 bg-indigo-600 text-white rounded text-[10px] font-bold">🟢 Safra Ativa</span>
+                              <span className="px-2 py-0.5 bg-indigo-600 text-white rounded text-[10px] font-bold flex items-center gap-1">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-300" /> Safra Ativa
+                              </span>
                             )}
                             {isPast && (
-                              <span className="px-2 py-0.5 bg-slate-200 text-slate-700 rounded text-[10px] font-bold">🔒 Encerrada</span>
+                              <span className="px-2 py-0.5 bg-slate-200 text-slate-700 rounded text-[10px] font-bold flex items-center gap-1">
+                                <Lock size={10} /> Encerrada
+                              </span>
                             )}
                             {!isCurrent && !isPast && (
-                              <span className="px-2 py-0.5 bg-emerald-600 text-white rounded text-[10px] font-bold">🔮 Futura</span>
+                              <span className="px-2 py-0.5 bg-emerald-600 text-white rounded text-[10px] font-bold flex items-center gap-1">
+                                <Sparkles size={10} /> Futura
+                              </span>
                             )}
                           </div>
                           <span className="text-xs font-medium text-slate-500">
@@ -2732,7 +3304,7 @@ function GanttTimeline({
         </div>,
         document.body
       )}
-    </div>
+    </>
   );
 }
 

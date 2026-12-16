@@ -17,7 +17,8 @@ import {
   getCompatibleAssetsForScale,
   getEffectiveSetupHours
 } from '../utils/timeline';
-import { Play, Shuffle, Clock, Info, AlertTriangle } from 'lucide-react';
+import { Play, Shuffle, Clock, Info, AlertTriangle, Calendar, Zap } from 'lucide-react';
+import { useSequenciadorFeedback } from './PremiumFeedback';
 
 interface BatchFormProps {
   recipes: ProductRecipe[];
@@ -42,6 +43,7 @@ export default function BatchForm({
   customAssets,
   tintedGlass = true
 }: BatchFormProps) {
+  const { notify } = useSequenciadorFeedback();
   const assetsList = customAssets && customAssets.length > 0 ? customAssets : getAssetsPool(envaseLinesCount);
   const [selectedProductId, setSelectedProductId] = useState('');
   const [lotNumber, setLotNumber] = useState('');
@@ -237,14 +239,14 @@ export default function BatchForm({
     );
 
     if (!result.success) {
-      // SINALIZAR VISUALMENTE O MOTIVO DO ERRO E BLOQUEAR PROGRAMAÇÃO (NÃO SUPERINCUBAR CRITICAL TRAVA)
       setErrorMsg(
-        `🚨 [TRAVA DE SEGURANÇA BIOLÓGICA - SUPERINCUBAÇÃO MÁXIMA EXCEDIDA!] ` +
+        `[TRAVA DE SEGURANÇA BIOLÓGICA - SUPERINCUBAÇÃO MÁXIMA EXCEDIDA] ` +
         `O lote não pôde ser programado nesta data. As operações manuais cairiam fora das horas e dias do turno ativo, ` +
         `e a tentativa de antecipar o processo via Backward Scheduling falhou por bloqueios ou falta de janelas úteis nos reatores. ` +
-        `Dica: Tente ativar a opção "Autorizar Horas Extras" para ignorar a restrição de turnos operacionais se for autorizado. ` +
+        `Dica: Ative "Autorizar Horas Extras" se houver aprovação operacional. ` +
         `Detalhe técnico: ${result.errorReason}`
       );
+      notify('Conflito de turno ou capacidade impediu o agendamento.', 'error', 'Trava de Segurança Biológica');
       return;
     }
 
@@ -284,10 +286,11 @@ export default function BatchForm({
     }
 
     onAddBatch(newBatch);
+    notify(`Lote ${newBatch.lotNumber} programado e alocado com sucesso.`, 'success', 'Lote Sequenciado');
 
     setSuccessMsg(
       `Lote ${newBatch.lotNumber} programado e alocado com sucesso! ` + 
-      (autoAdjAlert ? `\n\n⚡ ${autoAdjAlert}` : '')
+      (autoAdjAlert ? `\n\n${autoAdjAlert}` : '')
     );
     
     // Keep scheduling flows clean by clearing fields
@@ -360,10 +363,10 @@ export default function BatchForm({
                   <button
                     type="button"
                     onClick={() => setStartDateStr(getTodayDateStr())}
-                    className="text-[10px] font-extrabold text-indigo-600 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 px-2 py-0.5 rounded cursor-pointer transition-colors"
+                    className="text-[10px] font-extrabold text-indigo-600 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 px-2 py-0.5 rounded cursor-pointer transition-colors flex items-center gap-1"
                     title="Usar data de hoje"
                   >
-                    📅 Hoje
+                    <Calendar size={10} /> Hoje
                   </button>
                 </div>
                 <input
@@ -507,7 +510,9 @@ export default function BatchForm({
                             ) : isDateTimeInWorkingHours(step.startDateTime, shiftConfig) ? (
                               <span className="text-[8px] bg-emerald-100 text-emerald-800 font-sans font-bold px-1.5 py-0.5 rounded border border-emerald-200">TURNO OK</span>
                             ) : (
-                              <span className="text-[8px] bg-rose-100 text-rose-800 font-sans font-bold px-1.5 py-0.5 rounded border border-rose-200">⚠️ FORA DO TURNO</span>
+                              <span className="text-[8px] bg-rose-100 text-rose-800 font-sans font-bold px-1.5 py-0.5 rounded border border-rose-200 flex items-center gap-0.5">
+                                <AlertTriangle size={9} /> FORA DO TURNO
+                              </span>
                             )}
                           </div>
                           <p className="text-slate-800 font-bold">{formatFullDate(step.startDateTime)}</p>
@@ -520,7 +525,9 @@ export default function BatchForm({
                             ) : isDateTimeInWorkingHours(step.endDateTime, shiftConfig) ? (
                               <span className="text-[8px] bg-emerald-100 text-emerald-800 font-sans font-bold px-1.5 py-0.5 rounded border border-emerald-200">TURNO OK</span>
                             ) : (
-                              <span className="text-[8px] bg-rose-100 text-rose-800 font-sans font-bold px-1.5 py-0.5 rounded border border-rose-200">⚠️ FORA DO TURNO</span>
+                              <span className="text-[8px] bg-rose-100 text-rose-800 font-sans font-bold px-1.5 py-0.5 rounded border border-rose-200 flex items-center gap-0.5">
+                                <AlertTriangle size={9} /> FORA DO TURNO
+                              </span>
                             )}
                           </div>
                           <p className="text-slate-800 font-bold">{formatFullDate(step.endDateTime)}</p>
@@ -529,8 +536,8 @@ export default function BatchForm({
 
                       {/* Display Overlap Conflict Banner inside step if any */}
                       {conflict && (
-                        <div className="mt-3 p-2 bg-rose-50 text-rose-700 text-[10px] rounded border border-rose-100 font-medium flex items-center gap-1.5 animate-pulse">
-                          <span>⚠️</span>
+                        <div className="mt-3 p-2 bg-rose-50 text-rose-700 text-[10px] rounded border border-rose-100 font-medium flex items-center gap-1.5">
+                          <AlertTriangle size={12} className="shrink-0" />
                           <span>{conflict.message}</span>
                         </div>
                       )}
@@ -585,18 +592,19 @@ export default function BatchForm({
                     const alertMsg = (b as any).autoAdjAlert;
                     setPendingShiftBypassBatch(null);
                     onAddBatch(b);
+                    notify(`Lote ${b.lotNumber} agendado com autorização de horas extras.`, 'success', 'Horas Extras Autorizadas');
                     setSuccessMsg(
                       `Lote ${b.lotNumber} programado com autorização de horas extras! ` + 
-                      (alertMsg ? `\n\n⚡ ${alertMsg}` : '')
+                      (alertMsg ? `\n\n${alertMsg}` : '')
                     );
                     setLotNumber('');
                     setManualAllocations({});
                     setAllowOvertime(false);
                     setStartDateStr(getTodayDateStr());
                   }}
-                  className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black rounded-lg text-xs transition-colors cursor-pointer shadow-xs"
+                  className="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black rounded-lg text-xs transition-colors cursor-pointer shadow-xs flex items-center gap-1.5"
                 >
-                  ⚡ Autorizar Horas Extras e Agendar
+                  <Zap size={13} /> Autorizar Horas Extras e Agendar
                 </button>
               </div>
             </div>
